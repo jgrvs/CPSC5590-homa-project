@@ -23,16 +23,10 @@ runnable side by side.
 4. Experiments take the implementation as a parameter so the same workload runs against
    `homa_baseline`, `homa_lite`, and TCP.
 
-## Hand-written vs. AI-written code
-
-A file whose first line is a `# handmade` comment was written by hand by one of us.
-
-- AI tools may read those files and suggest changes in chat, but must not edit them.
-- Only add the marker to a file you wrote yourself, and never to an AI-generated file.
-- If AI later contributes to a handmade file, the author removes the marker.
+## AI-written code
 
 Commits that include AI-written code carry a `Co-Authored-By` trailer for the tool, which makes
-`git log` a second record of what came from where.
+`git log` a record of what came from where.
 
 ## AI interaction record
 

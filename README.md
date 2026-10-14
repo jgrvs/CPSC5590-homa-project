@@ -85,5 +85,5 @@ container with no OVS kernel module and no controller.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the branch workflow, how AI-written and hand-written
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the branch workflow, how the baseline and improved
 code are kept apart, and how to log AI interactions.

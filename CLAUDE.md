@@ -5,8 +5,6 @@ Read `README.md` and `CONTRIBUTING.md` first.
 
 ## Rules
 
-- **Handmade files:** if a file's first line is a `# handmade` comment, do not edit, overwrite,
-  move, or delete it. Suggest changes in chat instead. Never add the marker yourself.
 - **Frozen baseline:** once the `baseline-v1` tag exists, do not modify `src/homa_baseline/`.
   Improvements go in `src/homa_lite/`.
 - **Log notable interactions:** when a session produces code or an explanation worth recording
