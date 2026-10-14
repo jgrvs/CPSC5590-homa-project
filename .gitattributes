@@ -1,0 +1,6 @@
+# The code runs inside a Linux container, so keep LF everywhere even on Windows checkouts.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.pdf binary
+*.pcap binary

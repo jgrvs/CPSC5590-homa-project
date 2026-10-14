@@ -1,0 +1,11 @@
+services:
+  dev:
+    build: .
+    image: homa-project-dev
+    # Mininet creates network namespaces, veth pairs, and tc qdiscs.
+    privileged: true
+    volumes:
+      - .:/work
+    working_dir: /work
+    stdin_open: true
+    tty: true
