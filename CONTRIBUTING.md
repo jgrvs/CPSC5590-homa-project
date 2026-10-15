@@ -4,9 +4,22 @@
 
 - `main` stays runnable: `pytest` and `experiments/smoke_test.py` pass.
 - Work on a short-lived branch (`josiah/grant-timeouts`, `alireza/tcp-workload`) and open a pull
-  request. The other partner reviews before merging. Both of us must be able to explain all
-  submitted code, so the review is where that happens.
-- CI runs `ruff check` and `pytest` on every push and pull request.
+  request. No direct pushes to `main`.
+- CI must pass before merging: `lint-and-test` (ruff + pytest) and `mininet-smoke` (the smoke
+  test in the dev container).
+- Approval is not required; the author merges their own PR once CI is green. Squash merge only.
+- Request a review from your partner when the change touches protocol behavior, the shared
+  experiment harness, or numbers that go in the report. Anyone can comment on any PR.
+- Review comments must be resolved before merging. Fix the issue, or reply and resolve if you
+  disagree, but don't merge past an open thread.
+- Both of us must be able to explain all submitted code, so skim each other's merged PRs
+  periodically even when no review was requested.
+
+The rules are defined in `.github/rulesets/main.json`. To (re)apply them:
+
+```bash
+gh api -X POST repos/jgrvs/CPSC5590-homa-project/rulesets --input .github/rulesets/main.json
+```
 
 ## Baseline vs. improved code
 

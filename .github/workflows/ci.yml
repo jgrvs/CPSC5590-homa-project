@@ -5,8 +5,13 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test:
+  lint-and-test:
+    name: lint-and-test
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -17,3 +22,11 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: pytest -q
+
+  mininet-smoke:
+    name: mininet-smoke
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose build
+      - run: docker compose run --rm -T dev python3 experiments/smoke_test.py
