@@ -36,11 +36,6 @@ runnable side by side.
 4. Experiments take the implementation as a parameter so the same workload runs against
    `homa_baseline`, `homa_lite`, and TCP.
 
-## AI-written code
-
-Commits that include AI-written code carry a `Co-Authored-By` trailer for the tool, which makes
-`git log` a record of what came from where.
-
 ## AI interaction record
 
 Whenever an AI session produces something notable (code that worked, code that failed, a wrong
