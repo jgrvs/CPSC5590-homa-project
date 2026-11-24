@@ -7,8 +7,6 @@ Read `README.md` and `CONTRIBUTING.md` first.
 
 - **Frozen baseline:** once the `baseline-v1` tag exists, do not modify `src/homa_baseline/`.
   Improvements go in `src/homa_lite/`.
-- **Log notable interactions:** when a session produces code or an explanation worth recording
-  (especially one that turned out wrong), offer to add an entry under `docs/ai-log/`.
 - The students must understand everything submitted. Prefer small, readable, standard-library
   Python over clever code, and explain networking decisions rather than just making them.
 
