@@ -183,6 +183,9 @@ def main() -> int:
     p.add_argument("dirs", nargs="+", type=Path)
     p.add_argument("--plot", type=Path, help="write a comparison figure (PNG)")
     a = p.parse_args()
+    missing = [str(d) for d in a.dirs if not (d / "meta.json").exists()]
+    if missing:
+        p.error(f"not an experiment results directory: {', '.join(missing)}")
     runs = [load_run(d) for d in a.dirs]
     summaries = []
     for run in runs:
