@@ -57,6 +57,9 @@ src, data = t.recv(timeout=1.0)  # whole messages only; None on timeout
 t.close()
 ```
 
+An improved implementation extends the baseline by subclassing `Transport` and overriding its
+`sender_cls`, `receiver_cls` and `config_cls` class attributes; the baseline files stay frozen.
+
 `Sender` and `Receiver` are pure state machines. They receive packets and the time from the
 transport and emit packets through a callback, so unit tests drive them with a fake clock and a
 fake lossy network with no sockets or root.

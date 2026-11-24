@@ -6,6 +6,8 @@ import threading
 import pytest
 
 from homa_baseline import HomaConfig, OutState, Transport
+from homa_baseline.receiver import Receiver
+from homa_baseline.sender import Sender
 
 
 @pytest.fixture
@@ -79,3 +81,22 @@ def test_unreachable_receiver_fails_after_timeout():
 def test_recv_timeout_returns_none(pair):
     a, _ = pair
     assert a.recv(timeout=0.05) is None
+
+
+def test_subclass_swaps_state_machines():
+    """homa_lite extends the baseline by overriding the class attributes, not __init__."""
+    seen = []
+
+    class TracingReceiver(Receiver):
+        def on_packet(self, src, pkt):
+            seen.append(type(pkt).__name__)
+            return super().on_packet(src, pkt)
+
+    class LiteTransport(Transport):
+        receiver_cls = TracingReceiver
+
+    with LiteTransport(("127.0.0.1", 0)) as b, Transport(("127.0.0.1", 0)) as a:
+        assert isinstance(b.receiver, TracingReceiver) and type(b.sender) is Sender
+        msg = a.send(b.local_addr, b"x" * 3000)
+        assert b.recv(timeout=2)[1] == b"x" * 3000 and msg.wait(2)
+    assert "DataPacket" in seen

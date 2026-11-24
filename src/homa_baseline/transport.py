@@ -32,6 +32,13 @@ MAX_DATAGRAM = 65535
 
 
 class Transport:
+    # Extension point for homa_lite: a subclass swaps in its own protocol state machines by
+    # overriding these, without overriding __init__ (which starts the loop thread before it
+    # returns, so replacing self.sender/self.receiver afterwards would race with the loop).
+    sender_cls: type[Sender] = Sender
+    receiver_cls: type[Receiver] = Receiver
+    config_cls: type[HomaConfig] = HomaConfig
+
     def __init__(
         self,
         bind: Addr = ("0.0.0.0", 0),
@@ -39,7 +46,7 @@ class Transport:
         *,
         set_dscp: bool = True,
     ):
-        self.config = config or HomaConfig()
+        self.config = config or self.config_cls()
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, SOCKET_BUFFER)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, SOCKET_BUFFER)
@@ -56,8 +63,8 @@ class Transport:
         self._pending_out: deque[tuple[Addr, bytes, int]] = deque()
         self._closing = False
 
-        self.sender = Sender(self.config, self._emit, time.monotonic)
-        self.receiver = Receiver(self.config, self._emit, time.monotonic)
+        self.sender = self.sender_cls(self.config, self._emit, time.monotonic)
+        self.receiver = self.receiver_cls(self.config, self._emit, time.monotonic)
         self.stats = collections.Counter()
         self.stats["socket_rcvbuf"] = self.sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
         # Debug aid: HOMA_TRACE=<file> logs every packet in and out (monotonic ns, direction,
