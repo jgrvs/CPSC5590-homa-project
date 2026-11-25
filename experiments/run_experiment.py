@@ -29,12 +29,21 @@ GRACE = 8.0  # seconds senders wait for stragglers after the schedule ends
 
 
 def git_commit() -> str:
+    """Short commit hash, with "-dirty" if the working tree differs from it.
+
+    Untracked files count too (results/ is git-ignored), so a run of code that was never
+    committed cannot be mistaken for a run of the commit.
+    """
     try:
-        return subprocess.check_output(
+        commit = subprocess.check_output(
             ["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], text=True
         ).strip()
+        status = subprocess.check_output(
+            ["git", "-C", str(ROOT), "status", "--porcelain"], text=True
+        )
     except (OSError, subprocess.CalledProcessError):
         return "unknown"
+    return commit + ("-dirty" if status.strip() else "")
 
 
 def host_cmd(script: str, *args: str, env: str = "") -> str:
@@ -83,6 +92,9 @@ def main() -> int:
         incast_size=a.incast_size,
     )
     load = offered_load_bps(w, a.senders)
+    if a.transport == "homa_lite" and "link_mbps" not in a.homa_config:
+        # homa_lite sizes its grant window from its own link rate: tell it the bottleneck's.
+        a.homa_config = ",".join(filter(None, [a.homa_config, f"link_mbps={a.bw:g}"]))
     meta = {
         "args": vars(a),
         "workload": json.loads(w.to_json()),
