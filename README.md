@@ -65,6 +65,9 @@ src, data = rx.recv(timeout=1.0)  # whole messages only
 msg.wait(timeout=1.0)  # True once the receiver confirmed it
 ```
 
+The improved version has the same API: `from homa_lite import Transport` (see
+[Improved version](#improved-version-homa_lite) below).
+
 One UDP socket and one event-loop thread per host; each message is a `DATA` burst, grants from the
 receiver for anything beyond one bandwidth-delay product, `RESEND` for missing bytes, and `DONE`.
 Packets carry a DSCP priority: 7 for single-packet messages and control traffic, down to 0 for the
@@ -98,7 +101,8 @@ messages, about 70% of the bottleneck's capacity with 4 senders. Useful options:
 Latency is measured one-way: all Mininet hosts share one kernel clock, so the sender stamps each
 message and the receiver computes the latency on arrival, identically for every transport.
 
-Each results directory holds `meta.json` (parameters, commit), `receiver.jsonl` (one delivered
+Each results directory holds `meta.json` (parameters, commit; `-dirty` if the working tree had
+uncommitted changes), `receiver.jsonl` (one delivered
 message per line), `sender_N.jsonl` (every attempted message and its outcome), `*_stats.json`
 (transport and UDP counters), `qdisc_stats.json` (per-band switch counters, drops) and the hosts'
 logs. `analyze.py` prints per-size-bin delivery and P50/P99/max latency and writes `summary.json`.
@@ -132,6 +136,48 @@ What the numbers say:
   message or a lost `DONE` cannot be recovered without `PING`, and a sender gives up on a message
   that the receiver has not granted for 5 s. TCP retransmits everything but its latency stays in
   the seconds.
+
+These numbers come from one run per row. The loss netem applies is random and not seeded, and
+timing differs between machines, so reruns give somewhat different percentiles (see
+[docs/design.md](docs/design.md) for repeated runs).
+
+## Improved version: homa_lite
+
+`src/homa_lite/` extends the frozen baseline by subclassing it (`Transport.sender_cls`,
+`receiver_cls`, `config_cls`), so the directory holds only the changes. Three changes, each
+documented with its measurements in [docs/design.md](docs/design.md):
+
+| Change | Problem in the baseline | What homa_lite does |
+| --- | --- | --- |
+| Reliability: `PING` / `UNKNOWN` | A lost `DONE`, a fully lost message, or a message waiting its SRPT turn all ended as a sender failure after 5 s | After 300 ms of silence the sender sends `PING`; the receiver answers `DONE`, `UNKNOWN` (sender resends the unscheduled part) or a keepalive `GRANT` |
+| Starvation guard | Pure SRPT can keep the largest message waiting behind an endless supply of shorter ones | 10% of granted bytes go to the oldest message SRPT is not serving (`fifo_grant_fraction`) |
+| Grant window from the measured RTT | A fixed 20 KB window per message cannot fill the link on a long path (3–4 Mbit/s of 10 at 100 ms RTT) | The receiver measures the RTT per sender and gives the top SRPT message one bandwidth-delay product (`adaptive_window`, `link_mbps`) |
+
+Run it like the baseline (`run_experiment.py` passes `--bw` to homa_lite as `link_mbps`):
+
+```bash
+docker compose run --rm dev python3 experiments/run_experiment.py --transport homa_lite --out results/lite
+docker compose run --rm dev python3 experiments/run_experiment.py --transport homa_lite --loss 1 --out results/lite_loss1
+docker compose run --rm dev python3 experiments/run_experiment.py --transport homa_lite --delay 25ms --out results/lite_100ms
+docker compose run --rm dev python3 experiments/run_experiment.py --transport homa_lite --senders 8 --rate 5 --incast-every 2 --out results/lite_incast
+docker compose run --rm dev python3 experiments/run_experiment.py --transport homa_lite --homa-config fifo_grant_fraction=0,adaptive_window=0 --out results/lite_reliability_only
+docker compose run --rm dev python3 experiments/analyze.py results/homa results/lite results/tcp --plot results/compare_lite.png
+docker compose run --rm dev python3 experiments/incast_report.py results/lite_incast
+```
+
+`incast_report.py` summarizes incast runs: time for each synchronized burst to arrive in full,
+small-message latency around it, and switch drops.
+
+Headline results (single runs, seed 1, measured just before two small later fixes, the stale-`UNKNOWN`
+resend and the guard-grant priority; full tables in [docs/design.md](docs/design.md)):
+
+- Delivery: 823 / 823 messages at 0%, 1% and 3% loss, against 822, 816 and 806 for the baseline,
+  with no duplicates.
+- 100 ms RTT: 7.7 Mbit/s throughput (TCP 7.7, baseline 3.3) with small-message P99 142 ms (TCP
+  6.6 s).
+- Still open: the largest messages finish later than with TCP (SRPT's trade-off; the guard
+  limits the worst case), and incast drops in the lowest priority band are diagnosed but not
+  fixed.
 
 ## Working in the container
 

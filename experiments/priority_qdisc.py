@@ -56,10 +56,19 @@ _QDISC = re.compile(
 )
 
 
+_NETEM_DROPS = re.compile(r"qdisc netem \S+ .*?\n\s*Sent \d+ bytes \d+ pkt \(dropped (\d+)")
+
+
 def qdisc_drops(node, intf: str) -> int:
-    """Total packets dropped by any qdisc on an interface."""
+    """Packets dropped on an interface.
+
+    Only the netem leaves are counted: they hold the queue limit, so that is where packets are
+    dropped. A parent qdisc (htb, prio) reports its children's drops again in its own counter,
+    so summing every qdisc counted each drop twice on a plain TCLink (htb -> netem) and three
+    times on the priority port (htb -> prio -> netem).
+    """
     out = node.cmd(f"tc -s qdisc show dev {intf}")
-    return sum(int(n) for n in re.findall(r"dropped (\d+)", out))
+    return sum(int(n) for n in _NETEM_DROPS.findall(out))
 
 
 def band_stats(node, intf: str) -> dict[int, dict[str, int]]:

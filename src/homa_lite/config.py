@@ -1,0 +1,40 @@
+"""homa_lite parameters: the baseline's HomaConfig plus the ones homa_lite's changes need."""
+
+from dataclasses import dataclass
+
+from homa_baseline import config as base
+
+
+@dataclass(frozen=True)
+class HomaConfig(base.HomaConfig):
+    # Sender: time without any packet from the receiver before the sender sends a PING for the
+    # message, and the spacing between repeated PINGs. Longer than resend_interval, so while the
+    # receiver is still expecting data its own RESEND timer acts first and PINGs are only for
+    # the cases it cannot see: a lost DONE, or a message whose every packet was lost.
+    ping_interval: float = 0.300
+
+    # Receiver: how long a finished message is remembered, so that a late duplicate or a PING
+    # gets DONE instead of UNKNOWN. If it is forgotten while its sender is still pinging (its
+    # DONE was lost), the PING gets UNKNOWN, the sender sends the message again, and the
+    # application receives it twice. A sender pings for at most sender_timeout, so remembering
+    # a message a little longer than that rules this out. (The baseline used receiver_timeout,
+    # 1 s.)
+    tombstone_lifetime: float = 6.0
+
+    # Receiver: share of granted bytes reserved for the oldest message that still needs grants,
+    # whatever its size or sender. Pure SRPT lets a large message wait behind an endless supply
+    # of shorter ones; this bounds the wait. After the SRPT scheduler has granted
+    # fifo_grant_increment * (1 - f) / f bytes, the oldest message gets one grant of
+    # fifo_grant_increment bytes, so it receives a fraction f of all grants. 0 turns it off
+    # (pure SRPT, as in the baseline).
+    fifo_grant_fraction: float = 0.10
+    fifo_grant_increment: int = 10_000
+
+    # Receiver: rate of its own downlink, in Mbit/s (a Homa receiver is assumed to know its link
+    # speed). Used with the measured RTT to size the grant window of the top SRPT message to one
+    # bandwidth-delay product. The default matches the experiment's 10 Mbit/s bottleneck.
+    link_mbps: float = 10.0
+
+    # Receiver: size the top message's grant window from the measured RTT (False: the
+    # baseline's fixed window of rtt_bytes to 2 * rtt_bytes for every message).
+    adaptive_window: bool = True
