@@ -226,3 +226,325 @@ student work the proposal describes.
   can collide for up to `receiver_timeout`.
 - Python and a single thread: per-packet cost is tens of microseconds, so results are meaningful
   at tens of Mbit/s, not at datacenter rates.
+
+## homa_lite: reliability (PING / UNKNOWN)
+
+The baseline's sender only waits: if it hears nothing about a message for `sender_timeout` it
+reports failure. In the 1% loss runs that turned three different situations into failures, all
+after exactly 5 s:
+
+| Situation | Baseline result | Count (1% loss, seed 1) |
+|---|---|---|
+| Receiver delivered the message but its `DONE` was lost (the link drops in both directions) | delivered, sender reports failure | 10 |
+| Every packet of the message was lost (all were single-packet messages), so the receiver never knew it | lost | 6 |
+| Largest message not granted for 5 s because shorter ones from the same sender kept arriving | lost | 1 (also without loss) |
+
+`homa_lite` adds two header-only packets, following the reference implementation:
+
+- `PING` (sender → receiver): sent for a message after `ping_interval` (300 ms) without any
+  packet from the receiver about it, then every `ping_interval`.
+- `UNKNOWN` (receiver → sender): "I have no state for this message."
+
+The receiver answers a `PING` from its state for that message:
+
+| Receiver state | Reply | Effect at the sender |
+|---|---|---|
+| Finished (tombstone) | `DONE` | completes; fixes the lost `DONE` |
+| None | `UNKNOWN` | resends the message's unscheduled part; fixes the fully lost message |
+| In progress | `GRANT` repeating the current offset | only resets the sender's timeout; a message waiting its SRPT turn no longer fails |
+
+Code structure (all three `homa_lite` changes): `src/homa_lite/` subclasses the baseline and
+holds only the changes. `protocol.py` adds the two packet types around the baseline's
+encode/decode; `HomaConfig` adds the new parameters; `Sender` adds the PING timer and the
+reaction to `UNKNOWN`; `Receiver` adds `_on_ping`, the longer tombstone, the starvation guard
+and the RTT-sized grant window (it reimplements the baseline's grant loop for that, see below);
+and `Transport` plugs these in through the baseline's `sender_cls` / `receiver_cls` /
+`config_cls`, plus overrides of `_read_packets`, `_emit` and `_dispatch` for the new packet
+types. `tests/test_lite_sender_receiver.py` runs the baseline's protocol tests against
+`homa_lite` (two timer expectations changed on purpose); `test_lite_reliability.py`,
+`test_lite_transport.py`, `test_lite_starvation.py` and `test_lite_window.py` cover the new
+behavior.
+
+Design decisions:
+
+- `ping_interval` > `resend_interval`. While the receiver expects data, its own `RESEND` timer
+  recovers losses first. A `PING` for an in-progress message therefore does not trigger a
+  `RESEND`, and it does not reset the resend timer, so repeated PINGs cannot delay recovery. It
+  only counts as sign of life against `receiver_timeout`.
+- `tombstone_lifetime` (6 s) > `sender_timeout` + `ping_interval`. If the receiver forgot a
+  finished message while its sender was still pinging, the reply would be `UNKNOWN` and the
+  application would receive the message twice. The baseline's tombstones lasted 1 s.
+- The sender still fails a message when nothing at all comes back for `sender_timeout`, so a
+  dead or unreachable receiver is still reported.
+- Delivery is at least once, and duplicates need a `DONE` and every `PING` reply to be lost for
+  `tombstone_lifetime`.
+- `UNKNOWN` makes the sender resend only the message's unscheduled part, keeping what it has
+  already sent and been granted. An `UNKNOWN` can be stale: the `PING` travels at priority 7 and
+  can overtake the message's own unscheduled packets still queued in a lower band. The first
+  version reset the message to byte 0 and resent every byte again as grants came back (51 data
+  packets for a 43-packet message in a unit test). If the receiver really lost a partly
+  received message, its `RESEND` timer asks for the rest. `rx_unknowns` in the sender
+  statistics counts these.
+
+Results (default workload, 4 senders, 20 s, seed 1; loss applied in both directions of the
+bottleneck link; `homa_lite` here is the reliability change alone, measured before the
+starvation guard and the grant window below were added):
+
+| Loss | Transport | Delivered | Sender-reported failures | ≤1.4 KB P99 | 1.4–15 KB P99 | >100 KB P99 |
+|---|---|---|---|---|---|---|
+| 0% | baseline | 822 / 823 | 1 | 13 ms | 44 ms | 8.2 s |
+| 0% | homa_lite | **823 / 823** | **0** | 11 ms | 40 ms | 9.7 s |
+| 1% | baseline | 816 / 823 | 17 | 12 ms | 213 ms | 8.5 s |
+| 1% | homa_lite | **823 / 823** | **0** | 17 ms | 216 ms | 11.0 s |
+| 1% | TCP | 823 / 823 | 0 | 5.2 s | 4.7 s | 5.7 s |
+| 3% | baseline | 806 / 823 | 42 | 11 ms | 217 ms | 7.6 s |
+| 3% | homa_lite | **823 / 823** | **0** | 311 ms | 221 ms | 11.6 s |
+| 3% | TCP | 823 / 823 | 0 | 5.1 s | 4.6 s | 5.6 s |
+
+netem drops packets at random (not seeded), so percentiles move between runs with the same
+workload seed: an earlier `homa_lite` run at 1% loss had a small-message P99 of 49 ms. Delivery
+and failure counts were the same in every run. Overhead is small: at 3% loss the receiver got
+173 PINGs out of about 19,000 packets in the run (under 1%). Even without loss there were 83,
+almost all from large messages waiting more than `ping_interval` for their SRPT turn.
+
+No message was delivered twice in any `homa_lite` run.
+
+With all three changes (reliability, starvation guard, grant window; `results/final/`, measured
+before the stale-`UNKNOWN` and guard-priority fixes) `homa_lite` again delivered 823 / 823 at
+0%, 1% and 3% loss, with no duplicates; small-message P99 was 13, 14 and 308 ms.
+
+TCP with one connection per message (`--tcp-mode per-message`) instead of one per sender, to
+remove head-of-line blocking inside a connection: small-message P50 / P99 was 242 ms / 2.5 s
+without loss and 234 ms / 2.1 s at 1% loss (stream mode: 291 ms / 6.1 s and 83 ms / 5.2 s). The
+P99 improves but the median does not. A new connection's handshake and first data still wait in
+the bottleneck's single FIFO, which the large transfers keep full.
+
+Reading the latency columns: the baseline's percentiles are computed over delivered messages
+only, so a message it lost does not count against it. `homa_lite` delivers those messages, but
+late: a fully lost single-packet message arrives after one `ping_interval` (about 300 ms, or
+600 ms if the retry is lost too), which is what raises the small-message P99 under loss. The
+same applies to the largest messages: they now finish instead of failing, but after 7–15 s,
+because SRPT still starves them. That is a scheduling problem, not a reliability one, and needs
+a starvation guard.
+
+## homa_lite: starvation guard
+
+Pure SRPT always grants the messages with the fewest bytes left, so the largest message waits
+until nothing shorter needs grants. The baseline also grants only one message per sender, so a
+sender's large messages are served one at a time. In the seed-1 workload, sender 2 submitted
+messages of 626 KB, 638 KB and 825 KB within a few seconds; the 825 KB one took 10.9 s with
+`homa_lite`'s reliability fix alone (0.66 s on an empty link), while TCP delivered it in 2.8 s.
+
+`homa_lite`'s receiver reserves a share `fifo_grant_fraction` (default 10%) of granted bytes for
+the oldest message that SRPT is not serving:
+
+- SRPT runs first (`Receiver._srpt_grants`). The receiver adds up how many bytes it granted. Once
+  that reaches `fifo_grant_increment · (1 − f) / f`, the oldest message that needs grants and is
+  not among SRPT's `overcommit` choices gets one grant of `fifo_grant_increment` (10 KB). The
+  guard thus gets a fraction f of all grants, regardless of message size or sender.
+- The grant uses the top scheduled priority (3). At the bottom level the bytes would wait in the
+  switch behind the same messages that are starving this one.
+- The guard keeps the 2 · `rtt_bytes` limit on data in flight per message, and it never saves up
+  more than one owed grant, so a quiet period does not turn into a burst later.
+- `fifo_grant_fraction = 0` gives pure SRPT, as in the baseline.
+
+The guard sits on top of the SRPT pass: `Receiver._schedule_grants` runs `_srpt_grants` and
+then adds the FIFO grant (`src/homa_lite/receiver.py`). `_srpt_grants` is the baseline's grant
+loop, reimplemented so the grant window can vary by slot (see the grant window section). Tests
+are in `tests/test_lite_starvation.py`.
+
+Results with no loss, three workload seeds; percentiles are `analyze.py`'s (`summary.json` in
+each run directory). Large means more than 100 KB: 47, 36 and 35 messages in seeds 1, 2 and 3,
+so the P99 is close to the slowest message. Measured before the grant window was added.
+
+| Seed | Transport | Large msgs | Large P50 | Large mean | Large P99 | Large max | Medium (15–100 KB) P99 | Small P99 |
+|---|---|---|---|---|---|---|---|---|
+| 1 | homa_lite, guard off | 47 | 484 ms | 1478 ms | 9.8 s | 10.9 s | 88 ms | 11 ms |
+| 1 | homa_lite, 10% | 47 | 509 ms | 1668 ms | 8.4 s | 8.8 s | 172 ms | 13 ms |
+| 1 | homa_lite, 20% | 47 | 566 ms | 1722 ms | 7.2 s | 7.7 s | 121 ms | 14 ms |
+| 1 | TCP | 47 | 1395 ms | 1791 ms | 6.5 s | 6.6 s | 6030 ms | 6061 ms |
+| 2 | homa_lite, guard off | 36 | 494 ms | 665 ms | 2.7 s | 3.3 s | 55 ms | 7 ms |
+| 2 | homa_lite, 10% | 36 | 536 ms | 691 ms | 2.7 s | 3.3 s | 67 ms | 8 ms |
+| 2 | homa_lite, 20% | 36 | 529 ms | 692 ms | 2.5 s | 2.6 s | 78 ms | 4 ms |
+| 2 | TCP | 36 | 672 ms | 726 ms | 2.1 s | 2.2 s | 940 ms | 1324 ms |
+| 3 | homa_lite, guard off | 35 | 521 ms | 670 ms | 2.6 s | 2.8 s | 202 ms | 8 ms |
+| 3 | homa_lite, 10% | 35 | 521 ms | 682 ms | 2.6 s | 2.8 s | 220 ms | 6 ms |
+| 3 | homa_lite, 20% | 35 | 517 ms | 700 ms | 2.6 s | 2.8 s | 103 ms | 7 ms |
+| 3 | TCP | 35 | 717 ms | 777 ms | 1.8 s | 1.8 s | 1573 ms | 1583 ms |
+
+A single seed-1 sweep also tried 5% (large P99 10.1 s) and 30% (7.8 s, but large P50 769 ms).
+
+What this shows:
+
+- The guard matters only when a few very large messages pile up, as in seed 1. There it cuts the
+  large-message P99 from 9.8 s to 8.4 s (10%) or 7.2 s (20%), and the slowest message from
+  10.9 s to 8.8 s or 7.7 s. In seeds 2 and 3 nothing starves for long, so it changes almost
+  nothing.
+- It costs the typical large message and the mean a little (seed 1: P50 484 → 509 → 566 ms),
+  because bandwidth given to the oldest message is taken from the one SRPT would finish first.
+  SRPT minimizes mean completion time; any departure from it raises the mean.
+- Small-message latency does not change. Unscheduled data still goes at priorities 4–7, above
+  every scheduled grant.
+- Mini-Homa's largest messages still finish later than TCP's (large P99 2.5–2.7 s against
+  1.8–2.1 s in seeds 2–3), while its median large message is faster (490–540 ms against
+  670–720 ms). That is
+  SRPT's intended trade-off: the largest messages pay so that everything else finishes sooner,
+  and TCP's fair sharing does the opposite. The guard bounds the worst case. It does not remove
+  the trade-off.
+- Percentiles of a single 20 s run are noisy, especially for the 35–47 large messages; seed 1
+  is a heavier workload than seeds 2 and 3 for every transport. Report results across seeds.
+
+The default stays at 10%: it removes most of the extreme case in seed 1 at a small cost to the
+median.
+
+## Incast experiments
+
+`run_experiment.py --incast-every S --incast-size B` makes every sender submit one B-byte message
+at the same moment every S seconds, on top of the normal workload. `experiments/incast_report.py`
+groups those messages by event and reports the burst completion time: from the moment all
+senders fire until the last of their messages arrives.
+
+`homa_lite` in these runs has the reliability change and the starvation guard, not yet the
+grant window. On this 4 ms path the window equals the baseline's, so the window would not change
+these results. Two setups, both at 87% offered load (70% background + 17% bursts), 50 KB per
+sender, seed 1:
+
+- 4 senders, normal rate, a burst every 1 s (200 KB per burst, about 160 ms at 10 Mbit/s);
+- 8 senders, half the rate each, a burst every 2 s (400 KB per burst, about 320 ms).
+
+| Senders | Transport | Burst time P50 | Burst time max | Small P50 | Small P99 | Switch drops | Delivered |
+|---|---|---|---|---|---|---|---|
+| 4 | TCP | 5400 ms | 8261 ms | 1356 ms | 7468 ms | 141 | 899 / 899 |
+| 4 | baseline | 320 ms | 558 ms | 3.2 ms | 17.6 ms | 521 | 895 / 899 |
+| 4 | homa_lite, guard off | 332 ms | 631 ms | 3.4 ms | 17.0 ms | 722 | 899 / 899 |
+| 4 | homa_lite | 383 ms | 570 ms | 3.4 ms | 19.9 ms | 652 | 899 / 899 |
+| 8 | TCP | 4070 ms | 5500 ms | 331 ms | 5683 ms | 133 | 882 / 882 |
+| 8 | baseline | 573 ms | 754 ms | 3.3 ms | 18.8 ms | 837 | 878 / 882 |
+| 8 | homa_lite, guard off | 669 ms | 773 ms | 3.4 ms | 18.0 ms | 1176 | 882 / 882 |
+| 8 | homa_lite | 637 ms | 829 ms | 3.3 ms | 18.6 ms | 1272 | 882 / 882 |
+
+What this shows:
+
+- Mini-Homa finishes a synchronized burst in about twice its ideal transfer time; TCP takes
+  seconds. With one connection per sender, each burst message waits behind whatever large
+  message that connection is carrying, and the shared FIFO is full. Small messages keep their
+  3 ms median and under 20 ms P99 during incast, against 0.3–1.4 s and 6–7 s for TCP.
+- The unscheduled part of the bursts does not overflow anything: all drops are in band 0, the
+  lowest scheduled priority. With strict priority, band 0 is served only when every higher band
+  is empty, so its grants pile up and overflow the 100-packet limit. The receiver grants up to
+  `overcommit` (4) messages · 2 · `rtt_bytes` without knowing that the bottom one cannot drain.
+  These drops are recovered by `RESEND`.
+- `homa_lite` drops more than the baseline because it carries more data: it completes the
+  messages the baseline gives up on (throughput 8.6 against 8.0 Mbit/s). The starvation guard
+  costs about 50 ms of median burst time with 4 senders and makes no consistent difference with
+  8; these are single runs and differences of this size are within run-to-run variation.
+- Buffers differ: TCP's port has one 100-packet FIFO; the priority port has 100 packets per
+  band (800 in all). Mini-Homa drops more even so, all of it in one band.
+
+Harness fix found during these runs: `qdisc_drops` summed the drop counter of every qdisc on the
+port, but a parent qdisc repeats its children's drops, so each drop was counted twice on a TCLink
+port and three times on the priority port (for example 1563 reported for 521 real drops). It
+now counts only the netem leaves; on the priority port it now matches the sum of the per-band
+counters exactly. `bottleneck_drops` in results made before the fix is inflated by that factor.
+
+## Delay experiments
+
+`--delay` sets the one-way delay of every link. A message crosses two links and the grant comes
+back over the same two, so the RTT is 4 × delay: the default 1 ms gives about 4 ms, and the runs
+below use 5 ms (20 ms RTT) and 25 ms (100 ms RTT). Default workload, seed 1, no loss.
+`homa_lite` here has the reliability change and the starvation guard, with the baseline's fixed
+grant window. The next section adds the RTT-sized window.
+
+| RTT | Transport | Delivered | Throughput | Small P50 / P99 | Medium (15–100 KB) P99 | Large P99 | Switch drops |
+|---|---|---|---|---|---|---|---|
+| 20 ms | TCP | 823 / 823 | 7.71 Mbit/s | 216 ms / 5.2 s | 5.2 s | 5.4 s | 100 |
+| 20 ms | baseline | 821 / 823 | 6.81 Mbit/s | 11 / 14 ms | 106 ms | 6.9 s | 0 |
+| 20 ms | homa_lite | 823 / 823 | 7.41 Mbit/s | 11 / 15 ms | 120 ms | 8.8 s | 0 |
+| 100 ms | TCP | 823 / 823 | 7.68 Mbit/s | 226 ms / 6.6 s | 6.8 s | 7.4 s | 111 |
+| 100 ms | baseline | 808 / 823 (15 failed) | 3.25 Mbit/s | 51 / 61 ms | 382 ms | 11.3 s | 0 |
+| 100 ms | homa_lite | 813 / 823 (10 unfinished) | 4.03 Mbit/s | 51 / 66 ms | 484 ms | 22.2 s | 0 |
+| 100 ms | homa_lite, `rtt_bytes` = 125 KB | 823 / 823 | 7.59 Mbit/s | 64 / 987 ms | 3.5 s | 8.3 s | 22,682 |
+
+The minimum one-way latency is 2 × delay (10 ms and 50 ms), so Mini-Homa's small messages stay
+within a few milliseconds of the propagation delay at both RTTs.
+
+What this shows:
+
+- At 20 ms RTT Mini-Homa behaves as at 4 ms: small messages at the propagation floor, nearly full
+  throughput, no drops.
+- At 100 ms RTT Mini-Homa cannot use the link. Throughput falls to 3–4 Mbit/s with zero drops: the
+  link is idle, not congested. `rtt_bytes` is fixed at 10 KB, so a scheduled message never has
+  more than 2 · `rtt_bytes` = 20 KB in flight, which is at most 1.6 Mbit/s per message at 100 ms
+  RTT, and with `overcommit` = 4 about 6.4 Mbit/s for all granted messages together. The
+  bandwidth-delay product is 10 Mbit/s × 100 ms = 125 KB. Large messages fall behind: the
+  baseline fails 15 of 47; `homa_lite` keeps them alive (PINGs answered), but 10 were still
+  unfinished when the run ended. TCP grows its window to the BDP and is unaffected.
+- Setting `rtt_bytes` to the BDP fixes throughput but ruins small-message latency (P99 61 ms →
+  987 ms). Every message up to 125 KB is now sent entirely unscheduled, and four granted
+  messages may each have 250 KB in flight. The 100-packet bands overflow (22,682 drops, most in
+  band 4, where large unscheduled bursts go, and band 7). Band 7 overflows because every
+  retransmission is sent at priority 7, the same level as single-packet messages, so recovering
+  from the band-4 losses pushes small messages out.
+- `rtt_bytes` therefore does two jobs that need different values on a long path: how much a new
+  message may send before any grant (should stay small so unscheduled traffic cannot flood the
+  switch), and how much data a granted message may have in flight (must cover the BDP to fill
+  the link). Real Homa uses one value because a datacenter RTT is a few microseconds. Separating
+  the two, or setting the grant window from a measured RTT, is the obvious next step. The fixed
+  `resend_interval` (200 ms) is also only twice the RTT here.
+
+## homa_lite: grant window from the measured RTT
+
+The delay experiments showed that `rtt_bytes` does two jobs. `homa_lite` keeps it at 10 KB for
+the unscheduled part, and sizes the window of granted data separately:
+
+- RTT measurement (receiver): when the receiver sends a grant it notes the first byte that grant
+  allows and the time. When that byte arrives, the difference is one RTT plus any queueing. The
+  receiver keeps the minimum per sender, which removes the queueing. Measured in Mininet:
+  4.4–4.6 ms, 20.3–20.4 ms and 100.4–100.6 ms for the 4, 20 and 100 ms paths.
+- Window: only the top SRPT message gets a larger window, `link_mbps` × min RTT (one BDP) +
+  `rtt_bytes`. That is enough for one message to keep the link busy. The other granted messages
+  keep the baseline's 2 · `rtt_bytes`, so the lower priority bands do not fill up with granted
+  data. With a BDP below `rtt_bytes` (the 4 ms path) the window is exactly the baseline's.
+- Grants keep the baseline's rhythm. The receiver grants when the outstanding bytes fall below
+  window − `rtt_bytes` and tops up to the window, so each grant adds about `rtt_bytes`.
+  `link_mbps` (10) is the receiver's own link rate, which a Homa receiver is assumed to know.
+  `adaptive_window = False` restores the baseline's window.
+
+The first version topped the window up from one BDP to two BDPs in a single grant. At 100 ms RTT
+that is a 125 KB grant, which the sender sends at 100 Mbit/s straight into a 100-packet band.
+Throughput recovered (7.4 Mbit/s), but small-message P99 rose to 564 ms and there were 9,000
+drops, 4,111 of them in band 7 from the retransmissions. Topping up in `rtt_bytes` steps fixed
+most of that.
+
+Results (default workload, seed 1, no loss):
+
+| RTT | Transport | Delivered | Throughput | Small P99 | Medium (15–100 KB) P99 | Large P99 | Drops |
+|---|---|---|---|---|---|---|---|
+| 4 ms | homa_lite, fixed window | 823 / 823 | 7.71 Mbit/s | 11 ms | 82 ms | 9.7 s | 350 |
+| 4 ms | homa_lite, adaptive window | 823 / 823 | 7.72 Mbit/s | 11 ms | 158 ms | 9.4 s | 323 |
+| 20 ms | homa_lite, fixed window | 823 / 823 | 7.41 Mbit/s | 15 ms | 120 ms | 8.8 s | 0 |
+| 20 ms | homa_lite, adaptive window | 823 / 823 | 7.71 Mbit/s | 25 ms | 144 ms | 9.1 s | 415 |
+| 100 ms | TCP | 823 / 823 | 7.68 Mbit/s | 6.6 s | 6.8 s | 7.4 s | 111 |
+| 100 ms | baseline | 808 / 823 | 3.25 Mbit/s | 61 ms | 382 ms | 11.3 s | 0 |
+| 100 ms | homa_lite, fixed window | 813 / 823 | 4.03 Mbit/s | 66 ms | 484 ms | 22.2 s | 0 |
+| 100 ms | homa_lite, adaptive window | **823 / 823** | **7.66 Mbit/s** | 142 ms | 759 ms | 13.3 s | 2,672 |
+| 100 ms | homa_lite, `rtt_bytes` = BDP | 823 / 823 | 7.59 Mbit/s | 987 ms | 3.5 s | 8.3 s | 22,682 |
+
+(The adaptive-window rows were measured before the stale-`UNKNOWN` and guard-priority fixes. The
+4 ms "fixed window" row is the earlier reliability-only run at the same settings; the
+20 ms and 100 ms "fixed window" rows are the runs from the delay experiments above.)
+
+What this shows:
+
+- At 100 ms RTT the adaptive window brings throughput from 4.0 to 7.7 Mbit/s, the same as TCP,
+  and every message is delivered. Small messages pay for it (P99 66 → 142 ms) but stay far ahead
+  of TCP (6.6 s), and far ahead of simply raising `rtt_bytes` (987 ms).
+- At 4 ms the window is identical to the baseline's, so the differences in that row are
+  run-to-run variation (the medium bin has only 42 messages, so its P99 is one message). At
+  20 ms the top message's window grows from 20 KB to about 35 KB. Throughput rises a little,
+  and drops appear in band 1.
+- The remaining drops at 100 ms are in bands 1–3. When a shorter message arrives, the message
+  that had the large window is demoted to a lower priority. The data it already has in flight,
+  up to one BDP, then waits in a lower band behind the new top message, and that band can
+  overflow. A next step would be to shrink a demoted message's window gradually, or to cap the
+  total granted data across all messages at about one BDP.
