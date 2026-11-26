@@ -39,7 +39,12 @@ def load_config(impl: str, overrides: str):
     for item in filter(None, overrides.split(",")):
         key, _, raw = item.partition("=")
         default = getattr(cfg_cls, key)
-        values[key] = type(default)(float(raw) if isinstance(default, float) else int(raw))
+        if isinstance(default, tuple):
+            values[key] = tuple(int(part) for part in raw.split(":") if part)
+        elif isinstance(default, float):
+            values[key] = float(raw)
+        else:
+            values[key] = type(default)(int(raw))
     return cfg_cls(**values)
 
 
