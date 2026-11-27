@@ -19,6 +19,7 @@ import json
 import math
 import statistics
 import sys
+import textwrap
 from pathlib import Path
 
 import analyze
@@ -203,11 +204,19 @@ def figures(rows: list[dict], out_dir: Path) -> None:
                 if math.isinf(meds[(c, t)][0]):
                     ax.text(x, top, "lost", ha="center", va="bottom", fontsize=6, color="#52514e")
         ax.set_xticks([j + width * (len(transports) - 1) / 2 for j in range(len(conds))])
-        ax.set_xticklabels([CONDITIONS[c] for c in conds], fontsize=8)
+        # Wrap long condition names so neighbouring labels do not run into each other.
+        ax.set_xticklabels([textwrap.fill(CONDITIONS[c], 14) for c in conds], fontsize=8)
         if log:
             ax.set_yscale("log")
         ax.set_ylabel(ylabel, fontsize=9)
-        ax.legend(frameon=False, fontsize=8, ncol=len(transports), loc="upper left")
+        # Legend above the plot, where it cannot cover bars or the "lost" labels.
+        ax.legend(
+            frameon=False,
+            fontsize=8,
+            ncol=len(transports),
+            loc="lower center",
+            bbox_to_anchor=(0.5, 1.04),
+        )
         fig.tight_layout()
         fig.savefig(out_dir / filename, dpi=200)
         plt.close(fig)
