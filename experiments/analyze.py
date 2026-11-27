@@ -5,6 +5,11 @@
 
 Prints, per run and message-size bin: messages sent, fraction delivered, P50/P99/max one-way
 latency, and for large messages the median goodput. Writes summary.json into each directory.
+
+P50/P99/max are over delivered messages only, so a message that never arrives does not count
+against them. "P99 all" counts every sent message and treats one that never arrived as a timeout
+(infinitely late), so a transport cannot look faster by losing its slowest messages; it reads
+"lost" when the percentile falls on such a message.
 """
 
 import argparse
@@ -32,6 +37,23 @@ def percentile(values: list[float], p: float) -> float:
     k = (len(s) - 1) * p
     lo, hi = math.floor(k), math.ceil(k)
     return s[lo] if lo == hi else s[lo] + (s[hi] - s[lo]) * (k - lo)
+
+
+def percentile_with_lost(values: list[float], lost: int, p: float) -> float:
+    """Percentile over delivered latencies plus `lost` messages that never arrived (infinite).
+
+    Same interpolation as percentile(). If the percentile falls on or past a lost message the
+    result is math.inf: the message took longer than the whole run.
+    """
+    n = len(values) + lost
+    if n == 0:
+        return math.nan
+    s = sorted(values) + [math.inf] * lost
+    k = (n - 1) * p
+    lo, hi = math.floor(k), math.ceil(k)
+    if lo == hi or math.isinf(s[hi]):
+        return s[lo] if lo == hi else math.inf
+    return s[lo] + (s[hi] - s[lo]) * (k - lo)
 
 
 def read_jsonl(path: Path) -> list[dict]:
@@ -74,6 +96,8 @@ def summarize(run: dict) -> dict:
             "p50_ms": percentile(lat, 0.50),
             "p99_ms": percentile(lat, 0.99),
             "max_ms": max(lat) if lat else math.nan,
+            "lost": max(0, n_sent - len(lat)),
+            "p99_all_ms": percentile_with_lost(lat, max(0, n_sent - len(lat)), 0.99),
         }
         if lo >= 100_000 and lat:
             goodput = [
@@ -99,7 +123,9 @@ def summarize(run: dict) -> dict:
 
 
 def fmt(x: float, nd: int = 1) -> str:
-    return "-" if x is None or (isinstance(x, float) and math.isnan(x)) else f"{x:.{nd}f}"
+    if x is None or (isinstance(x, float) and math.isnan(x)):
+        return "-"
+    return "lost" if math.isinf(x) else f"{x:.{nd}f}"
 
 
 def print_summary(s: dict) -> None:
@@ -110,7 +136,7 @@ def print_summary(s: dict) -> None:
         f"throughput {fmt(s['throughput_mbit'], 2)} Mbit/s "
         f"(offered {fmt(s['offered_load_mbit'], 2)})"
     )
-    header = ("size bin", "sent", "deliv", "%", "p50 ms", "p99 ms", "max ms", "goodput")
+    header = ("size bin", "sent", "deliv", "%", "p50 ms", "p99 ms", "max ms", "p99 all", "goodput")
     print(
         f"{header[0]:<11}{header[1]:>6}{header[2]:>7}{header[3]:>6}"
         + "".join(f"{h:>9}" for h in header[4:])
@@ -119,6 +145,7 @@ def print_summary(s: dict) -> None:
         print(
             f"{b['bin']:<11}{b['sent']:>6}{b['delivered']:>7}{fmt(b['delivered_frac'] * 100, 0):>6}"
             f"{fmt(b['p50_ms']):>9}{fmt(b['p99_ms']):>9}{fmt(b['max_ms']):>9}"
+            f"{fmt(b['p99_all_ms']):>9}"
             f"{fmt(b.get('goodput_mbit_p50'), 2) if 'goodput_mbit_p50' in b else '':>9}"
         )
 
@@ -139,13 +166,15 @@ def plot(runs: list[dict], summaries: list[dict], out: Path) -> None:
             ax.spines[side].set_color("#c3c2b7")
         ax.tick_params(colors="#52514e", labelsize=9)
 
-    # Small-message latency distribution: the headline Homa claim.
+    # Small-message latency distribution: the headline Homa claim. The fraction is of messages
+    # sent, so a transport that loses messages tops out below 1.
     lo, hi = BINS[0][1], BINS[0][2]
     for i, run in enumerate(runs):
         lat = sorted(r["latency_ms"] for r in run["received"] if lo < r["size"] <= hi)
+        n_sent = sum(1 for s in run["sent"] if lo < s["size"] <= hi) or len(lat)
         if not lat:
             continue
-        ys = [(k + 1) / len(lat) for k in range(len(lat))]
+        ys = [(k + 1) / n_sent for k in range(len(lat))]
         ax1.plot(
             lat, ys, color=SERIES_COLORS[i % len(SERIES_COLORS)], linewidth=2, label=run["label"]
         )
@@ -155,11 +184,20 @@ def plot(runs: list[dict], summaries: list[dict], out: Path) -> None:
     ax1.set_title(f"Messages {BINS[0][0]}: latency CDF", fontsize=10, loc="left")
     ax1.legend(frameon=False, fontsize=9)
 
-    # P99 by size bin, grouped bars.
+    # P99 by size bin (lost messages counted as timeouts), grouped bars. A bin whose P99 falls on
+    # a lost message is drawn to the top of the axis and labelled "lost".
     width = 0.8 / max(1, len(summaries))
+    finite = [
+        b["p99_all_ms"]
+        for s in summaries
+        for b in s["bins"]
+        if not math.isnan(b["p99_all_ms"]) and not math.isinf(b["p99_all_ms"])
+    ]
+    top = max(finite) * 3 if finite else 1.0
     for i, s in enumerate(summaries):
         xs = [j + i * width for j in range(len(BINS))]
-        ys = [b["p99_ms"] if not math.isnan(b["p99_ms"]) else 0 for b in s["bins"]]
+        vals = [b["p99_all_ms"] for b in s["bins"]]
+        ys = [0 if math.isnan(v) else (top if math.isinf(v) else v) for v in vals]
         ax2.bar(
             xs,
             ys,
@@ -167,10 +205,13 @@ def plot(runs: list[dict], summaries: list[dict], out: Path) -> None:
             color=SERIES_COLORS[i % len(SERIES_COLORS)],
             label=s["label"],
         )
+        for x, v in zip(xs, vals, strict=True):
+            if math.isinf(v):
+                ax2.text(x, top, "lost", ha="center", va="bottom", fontsize=7, color="#52514e")
     ax2.set_xticks([j + width * (len(summaries) - 1) / 2 for j in range(len(BINS))])
     ax2.set_xticklabels([b[0] for b in BINS])
     ax2.set_yscale("log")
-    ax2.set_ylabel("P99 one-way latency, ms (log)", color="#52514e")
+    ax2.set_ylabel("P99 one-way latency, lost = timeout, ms (log)", color="#52514e")
     ax2.set_title("Tail latency by message size", fontsize=10, loc="left")
     ax2.legend(frameon=False, fontsize=9)
     fig.tight_layout()

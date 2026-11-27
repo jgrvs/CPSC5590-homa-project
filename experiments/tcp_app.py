@@ -40,10 +40,22 @@ def frame(payload: bytes) -> bytes:
     return FRAME.pack(len(payload)) + payload
 
 
-def read_exact(sock: socket.socket, n: int) -> bytes | None:
+def read_exact(sock: socket.socket, n: int, stop: threading.Event | None = None) -> bytes | None:
+    """Read exactly n bytes; None if the peer closes first or `stop` is set.
+
+    The socket may have a timeout so the caller can notice `stop`. A timeout only means no
+    bytes arrived for a while: keep what was already read and wait again. (Raising out of here
+    on a timeout would discard a partly read frame and lose the stream's framing, so the
+    message, and every later one on that connection, would never be recorded.)
+    """
     buf = bytearray()
     while len(buf) < n:
-        chunk = sock.recv(min(65536, n - len(buf)))
+        try:
+            chunk = sock.recv(min(65536, n - len(buf)))
+        except TimeoutError:
+            if stop is not None and stop.is_set():
+                return None
+            continue
         if not chunk:
             return None
         buf += chunk
@@ -57,19 +69,16 @@ def run_receiver(a) -> int:
     stop = threading.Event()
 
     def serve(conn: socket.socket) -> None:
-        conn.settimeout(1.0)
+        conn.settimeout(1.0)  # only so read_exact can notice `stop`
         try:
             while not stop.is_set():
-                try:
-                    hdr = read_exact(conn, FRAME.size)
-                    if hdr is None:
-                        return
-                    (n,) = FRAME.unpack(hdr)
-                    data = read_exact(conn, n)
-                    if data is None:
-                        return
-                except TimeoutError:
-                    continue
+                hdr = read_exact(conn, FRAME.size, stop)
+                if hdr is None:
+                    return
+                (n,) = FRAME.unpack(hdr)
+                data = read_exact(conn, n, stop)
+                if data is None:
+                    return
                 t_recv = time.monotonic_ns()
                 t_send, seq, sender = parse_stamp(data)
                 with lock:

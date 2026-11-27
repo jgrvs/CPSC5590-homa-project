@@ -28,6 +28,7 @@ from is [docs/design.md](docs/design.md).
 | `docs/design.md` | Protocol and harness specification. |
 | `docs/ai-log/` | AI interaction record (a required deliverable). |
 | `docs/figures/` | Figures used in the report. |
+| `docs/final-comparison/` | Final comparison: generated tables (median and range over seeds) and one row per run. |
 | `results/` | Experiment output. Git-ignored; regenerate with `experiments/run_experiment.py`. |
 
 ## Setup
@@ -105,7 +106,8 @@ Each results directory holds `meta.json` (parameters, commit; `-dirty` if the wo
 uncommitted changes), `receiver.jsonl` (one delivered
 message per line), `sender_N.jsonl` (every attempted message and its outcome), `*_stats.json`
 (transport and UDP counters), `qdisc_stats.json` (per-band switch counters, drops) and the hosts'
-logs. `analyze.py` prints per-size-bin delivery and P50/P99/max latency and writes `summary.json`.
+logs. `analyze.py` prints per-size-bin delivery and P50/P99/max latency over delivered messages,
+plus "P99 all", which counts messages that never arrived as timeouts, and writes `summary.json`.
 
 ## Baseline results
 
@@ -168,16 +170,37 @@ docker compose run --rm dev python3 experiments/incast_report.py results/lite_in
 `incast_report.py` summarizes incast runs: time for each synchronized burst to arrive in full,
 small-message latency around it, and switch drops.
 
-Headline results (single runs, seed 1, measured just before two small later fixes, the stale-`UNKNOWN`
-resend and the guard-grant priority; full tables in [docs/design.md](docs/design.md)):
+## Final comparison
 
-- Delivery: 823 / 823 messages at 0%, 1% and 3% loss, against 822, 816 and 806 for the baseline,
-  with no duplicates.
-- 100 ms RTT: 7.7 Mbit/s throughput (TCP 7.7, baseline 3.3) with small-message P99 142 ms (TCP
-  6.6 s).
-- Still open: the largest messages finish later than with TCP (SRPT's trade-off; the guard
-  limits the worst case), and incast drops in the lowest priority band are diagnosed but not
-  fixed.
+All four transports (TCP stream, TCP per message, the baseline, `homa_lite`) in six conditions
+(no loss, 1% and 3% loss, 8-sender incast, 100 ms RTT, 100 ms RTT with 1% loss), three seeds each:
+72 runs from one commit. To reproduce (about 45 minutes; finished runs are skipped, and a second
+batch on the same directory is refused):
+
+```bash
+bash experiments/run_final.sh results/final
+docker compose run --rm dev python3 experiments/final_report.py results/final --figures results/final/figures
+```
+
+P99 here counts every message sent: a message that never arrived counts as a timeout ("lost").
+Method, full tables and discussion are in [docs/design.md](docs/design.md#final-comparison);
+the generated tables with min–max ranges are in
+[docs/final-comparison/tables.md](docs/final-comparison/tables.md).
+
+![Small-message P99, final comparison](docs/figures/final-small-p99.png)
+
+Headline results (medians over 3 seeds):
+
+- Delivery: `homa_lite` delivered every message in all 18 of its runs. The baseline lost
+  1.0–2.4% under loss and at 100 ms RTT.
+- Small messages (≤ 1.4 KB) P99 without loss: 6.3 ms for `homa_lite` and 9.0 ms for the
+  baseline, against 1.2–1.4 s for TCP. Under 3% loss: 309 ms (the 300 ms `PING` timer), against
+  1.3–1.9 s for TCP; the baseline's P99 falls on a lost message.
+- 100 ms RTT: `homa_lite` reaches 6.8 Mbit/s (TCP 6.8–6.9, baseline 3.25) with the lowest
+  large-message P99 of the four (4.7 s), at the cost of about 2,000 switch drops per run.
+- Still open: on the short path large messages finish later than with TCP (2.6 s against
+  1.9–2.1 s P99 without loss; SRPT's trade-off), and incast still overflows the lowest priority
+  queue (62–1,253 drops per run, recovered by `RESEND`).
 
 ## Working in the container
 

@@ -194,7 +194,8 @@ the same workload over Mini-Homa or TCP. All Mininet hosts share one kernel, so 
 `time.monotonic_ns()` into each message and the receiver computes one-way latency directly, with
 no clock synchronization problem and no difference between transports. `analyze.py` reports, per
 message-size bin, delivered fraction and P50/P99/max latency, plus large-message goodput and
-overall throughput.
+overall throughput. P50/P99/max are over delivered messages; "P99 all" also counts messages that
+never arrived, as timeouts (see "Final comparison" below).
 
 The TCP comparison uses the same length-prefixed messages over one connection per sender
 (`--tcp-mode stream`, how RPC frameworks multiplex) or one connection per message
@@ -548,3 +549,129 @@ What this shows:
   up to one BDP, then waits in a lower band behind the new top message, and that band can
   overflow. A next step would be to shrink a demoted message's window gradually, or to cap the
   total granted data across all messages at about one BDP.
+
+## Final comparison
+
+Every transport in every condition with three workload seeds: 6 conditions × 4 transports ×
+3 seeds = 72 runs, all from one commit (`4b559dc`). Default workload (4 senders, 20 s, about 7
+Mbit/s offered on the 10 Mbit/s bottleneck) unless the condition changes it.
+
+| Condition | Options |
+|---|---|
+| No loss, 4 ms RTT | (defaults) |
+| 1% loss / 3% loss | `--loss 1` / `--loss 3` |
+| Incast, 8 senders | `--senders 8 --rate 5 --incast-every 2` (50 KB from every sender at once, every 2 s) |
+| 100 ms RTT | `--delay 25ms` |
+| 100 ms RTT and 1% loss | `--delay 25ms --loss 1` |
+
+Transports: TCP with one connection per sender (stream), TCP with one connection per message,
+the Mini-Homa baseline, and `homa_lite` with all three changes. To reproduce:
+
+```bash
+bash experiments/run_final.sh results/final       # about 45 minutes; finished runs are skipped
+docker compose run --rm dev python3 experiments/final_report.py results/final --figures results/final/figures
+```
+
+`final_report.py` reports, for each condition and transport, the median over the three seeds and
+the range (min–max). The full output is in [final-comparison/tables.md](final-comparison/tables.md)
+and one row per run in [final-comparison/runs.csv](final-comparison/runs.csv). In the figures the
+bars are medians and the whiskers the min–max over seeds.
+
+### Changes to the measurement for this comparison
+
+- **Lost messages count as timeouts in P99.** `analyze.py` used to compute percentiles over
+  delivered messages only, so a transport that lost its slowest messages could show a better P99
+  than one that delivered them late. Every P99 here counts all messages sent; a message that never
+  arrived counts as infinitely late, and a P99 that lands on one is shown as "lost". The old
+  delivered-only P99 is still printed next to it.
+- **TCP receiver fix.** `tcp_app.py` reads each frame with a socket timeout so it can notice the
+  end of the run. When the timeout fired in the middle of a frame, the bytes already read were
+  thrown away and the frame was lost (one run of a first, discarded batch lost 1 of 823 messages
+  this way). `read_exact` now keeps waiting with the partial frame
+  (`tests/test_tcp_app.py`). With the fix, TCP per message delivered every message in all
+  18 runs.
+- **One batch at a time.** The first full batch was invalid: an earlier batch was still running,
+  so two experiments shared the machine and wrote into the same directories. `run_final.sh` now
+  takes a lock on the output directory and refuses to start a second batch.
+
+### Results (medians over 3 seeds)
+
+Small-message (≤ 1.4 KB) P99:
+
+| Condition | TCP stream | TCP per message | Baseline | homa_lite |
+|---|---|---|---|---|
+| No loss | 1.4 s | 1.2 s | 9.0 ms | 6.3 ms |
+| 1% loss | 1.9 s | 1.2 s | lost | 96 ms |
+| 3% loss | 1.9 s | 1.3 s | lost | 309 ms |
+| Incast, 8 senders | 1.7 s | 1.3 s | 18 ms | 22 ms |
+| 100 ms RTT | 4.9 s | 1.8 s | 59 ms | 138 ms |
+| 100 ms RTT, 1% loss | 12.2 s | 1.5 s | 64 ms | 157 ms |
+
+Large-message (> 100 KB) P99:
+
+| Condition | TCP stream | TCP per message | Baseline | homa_lite |
+|---|---|---|---|---|
+| No loss | 2.1 s | 1.9 s | 2.7 s | 2.6 s |
+| 1% loss | 2.3 s | 2.2 s | 3.6 s | 3.2 s |
+| 3% loss | 2.4 s | 3.5 s | 5.6 s | 4.7 s |
+| Incast, 8 senders | 2.3 s | 3.3 s | 4.5 s | 3.9 s |
+| 100 ms RTT | 5.2 s | 5.2 s | lost | 4.7 s |
+| 100 ms RTT, 1% loss | 12.4 s | 6.2 s | lost | 4.9 s |
+
+Throughput (Mbit/s) and messages lost (%):
+
+| Condition | TCP stream | TCP per message | Baseline | homa_lite |
+|---|---|---|---|---|
+| No loss | 6.88 / 0 | 6.88 / 0 | 6.88 / 0 | 6.88 / 0 |
+| 1% loss | 6.67 / 0 | 6.78 / 0 | 6.81 / 1.0 | 6.81 / 0 |
+| 3% loss | 6.88 / 0 | 6.67 / 0 | 6.67 / 2.4 | 6.79 / 0 |
+| Incast, 8 senders | 7.95 / 0 | 7.81 / 0 | 7.93 / 0 | 7.92 / 0 |
+| 100 ms RTT | 6.86 / 0 | 6.76 / 0 | 3.25 / 1.3 | 6.83 / 0 |
+| 100 ms RTT, 1% loss | 5.47 / 0 | 6.70 / 0 | 3.18 / 1.8 | 6.53 / 0 |
+
+![Small-message P99](figures/final-small-p99.png)
+![Large-message P99](figures/final-large-p99.png)
+![Throughput](figures/final-throughput.png)
+![Messages lost](figures/final-lost.png)
+
+What this shows:
+
+- **Delivery.** `homa_lite` delivered every message in all 18 of its runs. The baseline lost
+  1.0–2.4% of messages under loss and at 100 ms RTT. TCP lost messages in one run: stream TCP at
+  100 ms RTT and 1% loss, seed 3, where one connection was stuck behind a 664 KB message and its
+  last 24 messages were never sent before the run ended.
+- **Small messages.** Both Homa versions keep small-message P99 in milliseconds without loss and
+  during incast, against 1.2–1.7 s for TCP. Under loss the baseline's P99 is "lost", because a
+  lost single-packet message cannot be recovered. `homa_lite` recovers it, but only after the
+  sender's 300 ms `PING`: the 3% loss P99 of 309 ms is that timer (range 308–310 ms). At 1% loss
+  about 1% of small messages are lost, so the P99 falls on the edge and varies between seeds
+  (8.7–153 ms). Faster loss recovery would lower both.
+- **100 ms RTT.** The baseline's fixed grant window caps throughput at 3.2 Mbit/s and its large
+  messages time out. `homa_lite`'s RTT-sized window reaches 6.8 Mbit/s, the same as TCP, and has
+  the lowest large-message P99 of the four (4.7 s). The cost: small-message P99 of 138 ms against
+  the baseline's 59 ms, and about 2,000 switch drops per run, mostly in priorities 0–2 (data of
+  demoted messages, see the previous section) and 7 (resends).
+- **Long RTT with loss** is where stream TCP does worst: 5.5 Mbit/s, small P99 12 s, large P99
+  12 s. `homa_lite` keeps 6.5 Mbit/s and a large P99 of 4.9 s.
+- **Large messages on the short path** still finish later with Mini-Homa than with TCP (no
+  loss: 2.6 s against 1.9–2.1 s; 3% loss: 4.7 s against 2.4–3.5 s). SRPT serves shorter messages
+  first, and loss recovery waits for timers. The starvation guard bounds the worst case but does
+  not close the gap.
+- **Incast.** Both Homa versions finish a synchronized burst in about 0.5 s (median), against
+  1.3–1.4 s for TCP. `homa_lite` still drops packets in the lowest priority: 1,269, 158 and 62
+  per run over the three seeds, all at priority 0 except 16 in the first; `RESEND` recovers them. The same
+  happens in one of the three no-loss runs (369 drops at priority 0). The receiver limits each
+  message's granted-but-not-received bytes but not the total over all messages, so that
+  priority's queue can overflow.
+
+Notes on reading the numbers:
+
+- Under loss, "switch drops" in the tables include netem's random losses, which hit every
+  priority; only the no-loss and incast drop counts are queue overflows alone.
+- Throughput is close to the offered load in most conditions, so it mainly shows whether a
+  transport kept up with the workload, not its peak rate.
+- netem's loss is random and not seeded, and TCP's percentiles vary widely between seeds (small
+  P99 without loss: 1.3–6.4 s). Differences smaller than the ranges in
+  [final-comparison/tables.md](final-comparison/tables.md) should not be read as real; for
+  example `homa_lite`'s medium-message P99 without loss (225 ms against the baseline's 87 ms)
+  falls within overlapping ranges (66–358 ms and 58–216 ms).
