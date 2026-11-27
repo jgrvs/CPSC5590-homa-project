@@ -194,7 +194,8 @@ the same workload over Mini-Homa or TCP. All Mininet hosts share one kernel, so 
 `time.monotonic_ns()` into each message and the receiver computes one-way latency directly, with
 no clock synchronization problem and no difference between transports. `analyze.py` reports, per
 message-size bin, delivered fraction and P50/P99/max latency, plus large-message goodput and
-overall throughput.
+overall throughput. P50/P99/max are over delivered messages; "P99 all" also counts messages that
+never arrived, as timeouts (see "Final comparison" below).
 
 The TCP comparison uses the same length-prefixed messages over one connection per sender
 (`--tcp-mode stream`, how RPC frameworks multiplex) or one connection per message
@@ -657,8 +658,8 @@ What this shows:
   first, and loss recovery waits for timers. The starvation guard bounds the worst case but does
   not close the gap.
 - **Incast.** Both Homa versions finish a synchronized burst in about 0.5 s (median), against
-  1.3–1.4 s for TCP. `homa_lite` still drops packets in the lowest priority (62, 158 and 1,253
-  per run over the three seeds, all but 16 at priority 0); `RESEND` recovers them. The same
+  1.3–1.4 s for TCP. `homa_lite` still drops packets in the lowest priority: 1,269, 158 and 62
+  per run over the three seeds, all at priority 0 except 16 in the first; `RESEND` recovers them. The same
   happens in one of the three no-loss runs (369 drops at priority 0). The receiver limits each
   message's granted-but-not-received bytes but not the total over all messages, so that
   priority's queue can overflow.

@@ -106,7 +106,8 @@ Each results directory holds `meta.json` (parameters, commit; `-dirty` if the wo
 uncommitted changes), `receiver.jsonl` (one delivered
 message per line), `sender_N.jsonl` (every attempted message and its outcome), `*_stats.json`
 (transport and UDP counters), `qdisc_stats.json` (per-band switch counters, drops) and the hosts'
-logs. `analyze.py` prints per-size-bin delivery and P50/P99/max latency and writes `summary.json`.
+logs. `analyze.py` prints per-size-bin delivery and P50/P99/max latency over delivered messages,
+plus "P99 all", which counts messages that never arrived as timeouts, and writes `summary.json`.
 
 ## Baseline results
 
@@ -195,7 +196,7 @@ Headline results (medians over 3 seeds):
 - Small messages (≤ 1.4 KB) P99 without loss: 6.3 ms for `homa_lite` and 9.0 ms for the
   baseline, against 1.2–1.4 s for TCP. Under 3% loss: 309 ms (the 300 ms `PING` timer), against
   1.3–1.9 s for TCP; the baseline's P99 falls on a lost message.
-- 100 ms RTT: `homa_lite` reaches 6.8 Mbit/s (TCP 6.8–6.9, baseline 3.2) with the lowest
+- 100 ms RTT: `homa_lite` reaches 6.8 Mbit/s (TCP 6.8–6.9, baseline 3.25) with the lowest
   large-message P99 of the four (4.7 s), at the cost of about 2,000 switch drops per run.
 - Still open: on the short path large messages finish later than with TCP (2.6 s against
   1.9–2.1 s P99 without loss; SRPT's trade-off), and incast still overflows the lowest priority

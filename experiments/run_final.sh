@@ -7,8 +7,8 @@
 # OUT_DIR/<condition>/<transport>/seed<k>/ (default OUT_DIR: results/final).
 # Summarize with:
 #   docker compose run --rm dev python3 experiments/final_report.py results/final
-# About 70 runs of about a minute each. Existing run directories are skipped, so an
-# interrupted run can be restarted.
+# 72 runs of about 40 s each, about 45 minutes in all. Finished runs (those with a
+# summary.json) are skipped, so an interrupted batch can be restarted.
 set -u
 OUT=${1:-results/final}
 export MSYS_NO_PATHCONV=1  # Git Bash on Windows: keep container paths as they are

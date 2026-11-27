@@ -326,7 +326,13 @@ def main() -> int:
         if k not in {"condition", "transport", "seed", "commit", "sent", "delivered", "failures"}
     ]
     with open(a.root / "final_runs.csv", "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=keys + ["burst_p50"], extrasaction="ignore", restval="")
+        w = csv.DictWriter(
+            f,
+            fieldnames=keys + ["burst_p50"],
+            extrasaction="ignore",
+            restval="",
+            lineterminator="\n",
+        )
         w.writeheader()
         w.writerows(rows)
     if a.figures:
