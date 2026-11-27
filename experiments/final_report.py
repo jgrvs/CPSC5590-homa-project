@@ -10,7 +10,8 @@ goodput, throughput and switch drops (plus burst completion time for incast).
 
 All P99 values count lost messages as timeouts (see analyze.percentile_with_lost): a message
 that never arrived is infinitely late, shown as "lost". The tables go to stdout and to
-<root>/final_tables.md, one row per run to <root>/final_runs.csv; --figures writes PNGs.
+<root>/final_tables.md, one row per run to <root>/final_runs.csv; --figures writes PNG and PDF
+figures.
 """
 
 import argparse
@@ -156,76 +157,151 @@ def tables(rows: list[dict]) -> str:
     return "\n".join(out)
 
 
+INK = "#52514e"  # axis text, error bars and the "lost" line
+GRID = "#e1e0d9"
+
+
+def time_tick(v: float, _pos: object = None) -> str:
+    """Axis label for a time given in ms: "5 ms", "250 ms", "2.5 s"."""
+    if v == 0:
+        return "0"
+    if v >= 1000:
+        return f"{v / 1000:g} s"
+    return f"{v:g} ms"
+
+
 def figures(rows: list[dict], out_dir: Path) -> None:
+    """One grouped bar chart per metric: median over seeds, whiskers from min to max.
+
+    Lost values (a P99 that falls on a lost message) have no height, so they are drawn up to a
+    labelled "lost (timed out)" line above the largest real value, in a lighter shade.
+    Each figure is saved as PNG and as PDF (vector, for the LaTeX report).
+    """
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib.ticker import FuncFormatter, LogLocator, MaxNLocator, NullFormatter
 
+    plt.rcParams.update(
+        {
+            "font.size": 8,
+            "axes.edgecolor": INK,
+            "axes.labelcolor": INK,
+            "xtick.color": INK,
+            "ytick.color": INK,
+            "legend.fontsize": 8,
+        }
+    )
     out_dir.mkdir(parents=True, exist_ok=True)
+    rows = [{**r, "lost_pct": 100 - r["delivered_pct"]} for r in rows]
     conds = [c for c in CONDITIONS if any(r["condition"] == c for r in rows)]
     transports = [t for t in TRANSPORTS if any(r["transport"] == t for r in rows)]
 
-    def panel(key: str, ylabel: str, filename: str, log: bool) -> None:
-        fig, ax = plt.subplots(figsize=(7.2, 3.2))
-        ax.grid(True, axis="y", color="#e1e0d9", linewidth=0.8)
+    def panel(key: str, ylabel: str, filename: str, log: bool, time: bool, note: str = "") -> None:
+        fig, ax = plt.subplots(figsize=(7.2, 3.0))
+        ax.grid(True, axis="y", color=GRID, linewidth=0.6)
         ax.set_axisbelow(True)
         for side in ("top", "right"):
             ax.spines[side].set_visible(False)
-        meds = {
+        stats = {
             (c, t): median_range(
                 [r[key] for r in rows if r["condition"] == c and r["transport"] == t]
             )
             for c in conds
             for t in transports
         }
-        finite = [m for m, _, _ in meds.values() if not math.isnan(m) and not math.isinf(m)]
-        top = max(finite) * (3 if log else 1.15) if finite else 1.0
+        everything = [x for trio in stats.values() for x in trio if not math.isnan(x)]
+        finite = [x for x in everything if not math.isinf(x)]
+        any_lost = len(finite) < len(everything)
+        peak = max(finite) if finite else 1.0
+        lost_y = peak * (2.5 if log else 1.12)  # where lost values are drawn
+        top = (lost_y * 1.9 if log else lost_y * 1.07) if any_lost else peak * (2 if log else 1.1)
+
+        def cap(x: float) -> float:
+            return lost_y if math.isinf(x) else x
+
         width = 0.8 / len(transports)
         for i, t in enumerate(transports):
-            xs = [j + i * width for j in range(len(conds))]
-            ys, lows, highs = [], [], []
-            for c in conds:
-                med, lo, hi = meds[(c, t)]
-                med = 0 if math.isnan(med) else min(med, top)
-                ys.append(med)
-                lows.append(med - min(lo, top) if not math.isnan(lo) else 0)
-                highs.append(min(hi, top) - med if not math.isnan(hi) else 0)
-            ax.bar(
-                xs,
-                ys,
-                width=width * 0.92,
-                color=analyze.SERIES_COLORS[i],
-                label=TRANSPORTS[t],
-                yerr=[lows, highs],
-                error_kw={"elinewidth": 0.8, "capsize": 2, "ecolor": "#52514e"},
+            color = analyze.SERIES_COLORS[i]
+            for j, c in enumerate(conds):
+                med, lo, hi = stats[(c, t)]
+                if math.isnan(med):
+                    continue
+                x = j + i * width
+                y = cap(med)
+                ax.bar(
+                    x,
+                    y,
+                    width=width * 0.9,
+                    color=color,
+                    alpha=0.4 if math.isinf(med) else 1.0,
+                    label=TRANSPORTS[t] if j == 0 else None,
+                )
+                if y == 0 and hi > 0:
+                    # No bar to hang the whisker on: a dot in the series colour says whose it is.
+                    ax.plot(x, 0, "o", color=color, markersize=3.5, clip_on=False, zorder=3)
+                if lo != hi:
+                    ax.errorbar(
+                        x,
+                        y,
+                        yerr=[[y - cap(lo)], [cap(hi) - y]],
+                        fmt="none",
+                        ecolor=INK,
+                        elinewidth=0.7,
+                        capsize=1.8,
+                        capthick=0.7,
+                    )
+        if any_lost:
+            ax.axhline(lost_y, color=INK, linewidth=0.6)
+            ax.text(
+                1.0,
+                lost_y,
+                "lost (timed out) ",
+                transform=ax.get_yaxis_transform(),
+                ha="right",
+                va="bottom",
+                fontsize=7,
+                color=INK,
             )
-            for x, c in zip(xs, conds, strict=True):
-                if math.isinf(meds[(c, t)][0]):
-                    ax.text(x, top, "lost", ha="center", va="bottom", fontsize=6, color="#52514e")
         ax.set_xticks([j + width * (len(transports) - 1) / 2 for j in range(len(conds))])
         # Wrap long condition names so neighbouring labels do not run into each other.
-        ax.set_xticklabels([textwrap.fill(CONDITIONS[c], 14) for c in conds], fontsize=8)
+        ax.set_xticklabels([textwrap.fill(CONDITIONS[c], 14) for c in conds])
+        ax.tick_params(axis="x", length=0)
         if log:
             ax.set_yscale("log")
-        ax.set_ylabel(ylabel, fontsize=9)
-        # Legend above the plot, where it cannot cover bars or the "lost" labels.
+            ax.set_ylim(min(finite) / 1.8, top)
+            ax.yaxis.set_major_locator(LogLocator(base=10))
+            ax.yaxis.set_minor_formatter(NullFormatter())
+        else:
+            ax.set_ylim(0, top)
+            ax.yaxis.set_major_locator(MaxNLocator(nbins=6, steps=[1, 2, 5, 10]))
+        if time:
+            ax.yaxis.set_major_formatter(FuncFormatter(time_tick))
+        ax.set_ylabel(ylabel)
+        if note:
+            ax.text(0.005, 0.97, note, transform=ax.transAxes, va="top", fontsize=7, color=INK)
+        # Legend above the plot, where it cannot cover bars or labels.
         ax.legend(
-            frameon=False,
-            fontsize=8,
-            ncol=len(transports),
-            loc="lower center",
-            bbox_to_anchor=(0.5, 1.04),
+            frameon=False, ncol=len(transports), loc="lower center", bbox_to_anchor=(0.5, 1.02)
         )
         fig.tight_layout()
-        fig.savefig(out_dir / filename, dpi=200)
+        for ext in ("png", "pdf"):
+            fig.savefig(out_dir / f"{filename}.{ext}", dpi=200)
         plt.close(fig)
-        print(f"figure written to {out_dir / filename}")
+        print(f"figure written to {out_dir / filename}.png and .pdf")
 
-    panel("small_p99", "small-message P99, ms (log)", "final_small_p99.png", log=True)
-    panel("large_p99", "large-message P99, ms (log)", "final_large_p99.png", log=True)
-    panel("throughput", "throughput, Mbit/s", "final_throughput.png", log=False)
-    panel("delivered_pct", "messages delivered, %", "final_delivered.png", log=False)
+    panel("small_p99", "small-message P99 (log scale)", "final_small_p99", log=True, time=True)
+    panel("large_p99", "large-message P99", "final_large_p99", log=False, time=True)
+    panel("throughput", "throughput, Mbit/s", "final_throughput", log=False, time=False)
+    panel(
+        "lost_pct",
+        "messages lost, %",
+        "final_lost",
+        log=False,
+        time=False,
+        note="no bar: no messages lost in most seeds; whiskers: min-max over seeds",
+    )
 
 
 def main() -> int:
