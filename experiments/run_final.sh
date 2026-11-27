@@ -13,6 +13,16 @@ set -u
 OUT=${1:-results/final}
 export MSYS_NO_PATHCONV=1  # Git Bash on Windows: keep container paths as they are
 
+# Only one batch at a time: two batches would share the machine and write into the same
+# run directories, and both the timing and the files would be wrong.
+mkdir -p "$OUT"
+LOCK="$OUT/.batch-lock"
+if ! mkdir "$LOCK" 2>/dev/null; then
+  echo "another batch is using $OUT (remove $LOCK if none is running)" >&2
+  exit 1
+fi
+trap 'rmdir "$LOCK"' EXIT
+
 declare -A CONDITIONS=(
   [base]=""
   [loss1]="--loss 1"
