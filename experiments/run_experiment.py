@@ -19,6 +19,8 @@ import sys
 import time
 from pathlib import Path
 
+from cutoffs import apply_auto_cutoffs
+from homa_app import load_config
 from mininet.log import setLogLevel
 from priority_qdisc import band_stats, install_priority_qdisc, qdisc_drops
 from topology import build_net
@@ -80,7 +82,15 @@ def main() -> int:
     p.add_argument("--port", type=int, default=9000)
     p.add_argument("--trace", action="store_true", help="write per-packet traces (Homa only)")
     p.add_argument("--pcap", action="store_true", help="tcpdump on rx-eth0 and s1-eth0")
+    p.add_argument(
+        "--auto-cutoffs",
+        action="store_true",
+        help="compute unsched_cutoffs automatically for homa only",
+    )
     a = p.parse_args()
+
+    if a.auto_cutoffs and a.transport == "tcp":
+        p.error("--auto-cutoffs is only meaningful for Homa transports")
 
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -95,6 +105,8 @@ def main() -> int:
     if a.transport == "homa_lite" and "link_mbps" not in a.homa_config:
         # homa_lite sizes its grant window from its own link rate: tell it the bottleneck's.
         a.homa_config = ",".join(filter(None, [a.homa_config, f"link_mbps={a.bw:g}"]))
+    if a.auto_cutoffs:
+        a.homa_config = apply_auto_cutoffs(a.homa_config, a.transport, w, a.senders)
     meta = {
         "args": vars(a),
         "workload": json.loads(w.to_json()),
@@ -103,6 +115,11 @@ def main() -> int:
         "commit": git_commit(),
         "priority_queues": a.transport != "tcp" and not a.no_priority,
         "homa_config": a.homa_config,
+        "unsched_cutoffs": (
+            None
+            if a.transport == "tcp"
+            else list(load_config(a.transport, a.homa_config).unsched_cutoffs)
+        ),
     }
     (out / "meta.json").write_text(json.dumps(meta, indent=1))
     print(
