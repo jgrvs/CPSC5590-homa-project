@@ -23,16 +23,20 @@ gh api -X POST repos/jgrvs/CPSC5590-homa-project/rulesets --input .github/rulese
 
 ## Baseline vs. improved code
 
-The report has to compare the AI-generated baseline with our improved system, so both must stay
-runnable side by side.
+The report compares an AI-generated working baseline with the improved system, so both must stay
+runnable side by side. AI assistance continues during extensions; the student contribution must
+be demonstrated through understanding, investigation, decisions, validation, and improvements.
+See [AI assistance and student contributions](docs/ai-use.md).
 
-1. The AI-generated first version goes in `src/homa_baseline/`. Commit it as produced (only the
-   changes needed to make it start), then tag it:
+1. The initial working version goes in `src/homa_baseline/`. Document any initial corrections
+   and the AI assistance used before freezing it. Entry 0003 records those corrections for the
+   existing baseline. The reference tag is:
    ```bash
    git tag baseline-v1 && git push origin baseline-v1
    ```
-2. After the tag, `src/homa_baseline/` is frozen. Do not fix bugs there; the bugs are the data.
-3. Copy it to `src/homa_lite/` and do all further work there.
+2. After the tag, `src/homa_baseline/` is frozen for comparison. Document its remaining
+   limitations and implement protocol fixes and extensions in `src/homa_lite/`.
+3. Extend it through the existing subclass hooks in `src/homa_lite/`, preserving the baseline.
 4. Experiments take the implementation as a parameter so the same workload runs against
    `homa_baseline`, `homa_lite`, and TCP.
 
@@ -43,6 +47,10 @@ explanation, a design we rejected), add an entry under `docs/ai-log/` using the
 [template](docs/ai-log/TEMPLATE.md). Do it at the time; reconstructing prompts later is painful.
 Failures are the most useful entries, since the report needs a "Limitations of AI" section backed
 by evidence.
+
+Distinguish what AI produced from what a student requested, checked, corrected, or decided.
+Preserve original prompts and results; label paraphrases and retrospective summaries. Do not
+replace requests for AI-generated code with wording that implies manual authorship.
 
 ## Measurements
 

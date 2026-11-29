@@ -1,5 +1,8 @@
 """Improved Mini-Homa: extends homa_baseline by subclassing it; the baseline files stay frozen.
 
+Extensions were developed with continued AI assistance and evaluated under student direction.
+See docs/ai-use.md and docs/ai-log/ for assistance, decisions, and validation evidence.
+
 Changes from the baseline:
 - Reliability: PING/UNKNOWN. A sender that hears nothing about a message asks the receiver,
   which answers DONE (finished), UNKNOWN (never seen: send it again) or a keepalive GRANT

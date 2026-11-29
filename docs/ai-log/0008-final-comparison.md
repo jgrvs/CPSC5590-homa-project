@@ -1,16 +1,28 @@
 # 0008: Final comparison: lost messages in P99, 72 runs
 
 - **Date:** 2026-11-26 to 2026-11-27
-- **Who:** Alireza
-- **Tool / model:** Claude Code (Opus 5.5)
+- **Student leading the interaction:** Alireza
+- **Tool / model:** Claude
 - **Stage:** tests, debugging, docs
-- **Related commit / PR:** #7
 
-## Prompt
+## Student contribution
 
-> Count lost messages as timeouts in the P99, then run the final comparison.
+I reviewed and understood the evaluation code and why computing P99 only over delivered
+messages could hide failures. I evaluated the updated metric, generated tables, figures,
+and comparisons across conditions and seeds. I requested checks of the results and
+understood the TCP measurement and overlapping-batch issues. Claude assisted with the
+implementation and analysis; I evaluated the corrected comparison and its limitations.
 
-(Paraphrased. Josiah had pointed out that P99 did not count lost packets.)
+## Reconstructed prompt summary
+
+Reconstructed from the existing project records at the team's request. This is not a
+verbatim transcript, and the wording has not been verified against the original chat.
+
+Requested that the evaluation include undelivered messages in P99 and compare all transports
+across the final condition and seed matrix. Josiah had identified the delivered-only P99
+problem. AI assisted with the metric change, experiment scripts, analysis, tables, and
+figures. TCP framing errors and overlapping experiment batches were investigated and
+corrected; affected results were discarded and the comparison rerun.
 
 ## What the AI produced
 
