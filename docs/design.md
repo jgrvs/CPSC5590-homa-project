@@ -434,7 +434,8 @@ What this shows:
   lowest scheduled priority. With strict priority, band 0 is served only when every higher band
   is empty, so its grants pile up and overflow the 100-packet limit. The receiver grants up to
   `overcommit` (4) messages · 2 · `rtt_bytes` without knowing that the bottom one cannot drain.
-  These drops are recovered by `RESEND`.
+  These drops are recovered by `RESEND`. (This explanation turned out to be incomplete; see
+  "homa_lite: incoming budget" below, which measures the cause and fixes most of it.)
 - `homa_lite` drops more than the baseline because it carries more data: it completes the
   messages the baseline gives up on (throughput 8.6 against 8.0 Mbit/s). The starvation guard
   costs about 50 ms of median burst time with 4 senders and makes no consistent difference with
@@ -548,7 +549,129 @@ What this shows:
   that had the large window is demoted to a lower priority. The data it already has in flight,
   up to one BDP, then waits in a lower band behind the new top message, and that band can
   overflow. A next step would be to shrink a demoted message's window gradually, or to cap the
-  total granted data across all messages at about one BDP.
+  total granted data across all messages at about one BDP. The incoming budget below does the
+  second, and removes most of these drops.
+
+## homa_lite: incoming budget
+
+Under 8-sender incast (`--senders 8 --rate 5 --incast-every 2`) `homa_lite` still dropped packets
+at the bottleneck: 1,273, 174 and 76 per run over seeds 1 to 3 (before the budget, at `a8bd85b`),
+nearly all at priority 0. `RESEND` recovers them, but each drop costs a retransmission and delay.
+
+### Measuring the cause
+
+The receiver records its incoming bytes (`Receiver.incoming_bytes`): everything it has granted,
+or a sender has sent unscheduled, that has not arrived yet, summed over all active messages. A
+sender sends whole packets, so a message can receive up to one packet more than it was granted;
+each message counts from zero up. The receiver also records the part held by demoted messages:
+messages that were granted beyond their unscheduled bytes, still need grants, and are outside
+the `overcommit` messages SRPT chose in its last grant pass. Each run writes the peaks to
+`receiver_stats.json` (`rx_peak_incoming`, `rx_peak_incoming_demoted`) and the time series to
+`receiver_incoming.csv`; `experiments/plot_incoming.py` plots it. The measurement costs about
+1.3 µs per grant pass (a first version that sorted the messages again cost 4 µs), and drops in
+runs with and without it overlap. Tests: `tests/test_lite_incoming.py`.
+
+Incast, no budget, seeds 1 to 3 (commit `e10e4db`):
+
+| Seed | Peak incoming | Peak held by demoted messages | Time above 140 KB | Priority-0 drops | Duplicate data |
+|---|---|---|---|---|---|
+| 1 | 161 KB | 90 KB | 102 ms | 1,332 | 1,194 KB |
+| 2 | 145 KB | 59 KB | 5 ms | 189 | 735 KB |
+| 3 | 121 KB | 50 KB | 0 ms | 255 | 580 KB |
+
+![Incoming bytes during incast, seed 3](figures/incast-incoming.png)
+
+What this shows:
+
+- The receiver limits each message's window (2 · `rtt_bytes`) but not the total. The total rises
+  at every burst, and demoted messages hold up to 50 to 90 KB of it: data granted while they were
+  in SRPT's top four, still on its way after shorter messages pushed them out, now waiting at a
+  low priority. The earlier explanation in "Incast experiments" (four 20 KB windows) was
+  incomplete: 80 KB is less than one 100-packet queue (140 KB).
+- The total is not the whole story. Seed 3 never went above 140 KB, yet dropped 255 packets at
+  priority 0. The runs received 0.6 to 1.2 MB of duplicate data with no link loss. Our explanation:
+  data that waits in the lowest queue for more than `resend_interval` (200 ms) triggers the
+  receiver's resend timer; the copy is resent at priority 7 and arrives first, while the original
+  still occupies the queue, which the receiver no longer counts. With fast loss recovery off
+  (`gap_timer=0,fast_resend=0`, commit `0360126`) the runs still received 0.5 to 1.2 MB of
+  duplicates, and there were no `UNKNOWN` replies, so most duplicates come from the baseline's
+  resend timer.
+- Drops vary a lot between runs of the same seed (from 38 to 149 in one sweep setting below), so
+  every comparison below uses three seeds and, under incast, two runs each.
+
+### Design
+
+`max_incoming` (`src/homa_lite/config.py`, default 40,000 bytes) limits the total incoming bytes.
+In `Receiver._srpt_grants` the receiver computes the current total, and for each message in SRPT
+order grants only what still fits; once the budget is used up, later messages wait too, so the
+shortest message always gets the budget first. Unscheduled bytes count toward the total, so the
+receiver holds back grants while a burst's unscheduled data arrives.
+
+- The limit is never below the top message's window plus `rtt_bytes`
+  (`Receiver._incoming_limit`). On a 100 ms path that window is one bandwidth-delay product
+  (125 KB), and a smaller limit would bring back the throughput problem the RTT-sized window
+  fixed.
+- The starvation guard obeys the limit. In the first version SRPT used the whole budget on every
+  pass and the guard never got a turn (0 bytes granted in a test where it granted 280 KB without
+  the budget). Now, when the guard is owed a grant and a message is waiting for one, SRPT keeps
+  `fifo_grant_increment` (10 KB) free for it.
+- `max_incoming = 0` turns the limit off; then `homa_lite` sends exactly the same packets as
+  before (`tests/test_lite_budget.py`).
+
+### Choosing the limit
+
+`experiments/run_budget_sweep.sh` runs incast with four limits and two alternatives (overcommit 2,
+and the computed cutoffs of `--auto-cutoffs`), seeds 1 to 3, two runs each, 42 runs at `3384795`;
+`experiments/budget_report.py` summarizes them. Median over the six runs, range in parentheses
+(full table in [incoming-budget/sweep.md](incoming-budget/sweep.md)):
+
+| Setting | Priority-0 drops | Duplicates | Peak incoming | Burst time P50 | Small P99 | Throughput |
+|---|---|---|---|---|---|---|
+| No budget | 165 (79–1,463) | 828 KB | 147 KB | 532 ms | 20 ms | 7.91 Mbit/s |
+| 40 KB | 52 (18–743) | 678 KB | 124 KB | 474 ms | 11 ms | 7.82 Mbit/s |
+| 60 KB | 102 (32–1,148) | 688 KB | 97 KB | 499 ms | 14 ms | 7.91 Mbit/s |
+| 80 KB | 168 (38–1,269) | 817 KB | 111 KB | 542 ms | 17 ms | 7.91 Mbit/s |
+| 120 KB | 214 (128–1,391) | 860 KB | 132 KB | 554 ms | 20 ms | 7.91 Mbit/s |
+| Overcommit 2 | 0 | 764 KB | 140 KB | 470 ms | 15 ms | 7.92 Mbit/s |
+| Computed cutoffs | 209 (87–1,425) | 806 KB | 147 KB | 553 ms | 25 ms | 7.88 Mbit/s |
+
+![Budget sweep, per seed](figures/budget-sweep.png)
+
+- 40 KB cut priority-0 drops in every seed (medians of two runs: seed 1 about 1,420 to 710, seed 2
+  165 to 53, seed 3 98 to 20), made bursts about 11% faster and halved the small-message P99. The
+  one cost was throughput in the heaviest seed (8.28 to 7.83 Mbit/s).
+- Larger limits help less, and 80 KB or more changes almost nothing: the total rarely reaches
+  them. The peak incoming stays above the limit because the unscheduled bytes of eight messages
+  starting at once cannot be held back.
+- Overcommit 2 removes the priority-0 drops under incast. Computed cutoffs make no clear
+  difference.
+
+`experiments/run_budget_conditions.sh` then ran no budget, 40 KB and overcommit 2 in three more
+conditions, seeds 1 to 3, at `d402586` (tables in [incoming-budget/](incoming-budget/)):
+
+| Condition | Setting | Switch drops | Small P99 | Medium P99 | Large P99 | Throughput |
+|---|---|---|---|---|---|---|
+| No loss | no budget | 0 (0–324) | 9.0 ms | 107 ms | 2.6 s | 6.88 |
+| No loss | 40 KB | 0 (0–362) | 9.2 ms | 92 ms | 2.6 s | 6.88 |
+| No loss | overcommit 2 | 0 (0–69) | 7.2 ms | 101 ms | 2.6 s | 6.88 |
+| 1% loss | no budget | 125 | 57 ms (11–307) | 241 ms | 2.5 s | 6.88 |
+| 1% loss | 40 KB | 146 | 12 ms | 245 ms | 2.9 s | 6.88 |
+| 1% loss | overcommit 2 | 129 | 47 ms | 243 ms | 2.7 s | 6.81 |
+| 100 ms RTT | no budget | 1,378 | 145 ms | 633 ms | 3.5 s | 6.83 |
+| 100 ms RTT | 40 KB | **11** | 95 ms | 307 ms | 3.8 s | 6.83 |
+| 100 ms RTT | overcommit 2 | 1,944 | 152 ms | 885 ms | 4.8 s | 6.83 |
+
+- Without loss and at 1% loss neither changes much; differences are within the seed ranges (the
+  1% loss small-message P99 sits on the edge of a lost message and moves between seeds).
+- On the 100 ms path the budget removes most drops and halves the medium-message P99 at the same
+  throughput. There the limit is about 145 KB (the floor), and it holds the top message's large
+  window and the data of demoted messages together. Overcommit 2 makes that path worse.
+- So the budget, not overcommit 2, became the default.
+
+Remaining limits: the receiver cannot control unscheduled bytes, so the total still reaches about
+124 KB when eight messages start at once. And Homa grants several messages at once because a
+granted sender may be busy sending to another receiver; in this topology every sender talks to
+one receiver, so our runs cannot show what a small budget or a small overcommit costs in that case.
 
 ## Final comparison
 
@@ -566,14 +689,15 @@ bottleneck) unless the condition changes it.
 
 Transports: TCP with one connection per sender (stream), TCP with one connection per message,
 the Mini-Homa baseline, and `homa_lite` with all its changes: reliability, starvation guard,
-RTT-sized grant window and fast loss recovery (#9). The computed cutoffs (#8) are off, as by
-default; their own comparison is in [computed-cutoffs/tables.md](computed-cutoffs/tables.md).
+RTT-sized grant window, fast loss recovery (#9) and the 40 KB incoming budget. The computed
+cutoffs (#8) are off, as by default; their own comparison is in
+[computed-cutoffs/tables.md](computed-cutoffs/tables.md).
 
 Code versions: the TCP and baseline runs are from `4b559dc`, the `homa_lite` runs from
-`a8bd85b`, rerun after fast loss recovery was merged. Between the two commits nothing the TCP and
-baseline runs use changed (`src/homa_baseline/`, `tcp_app.py`, the topology, the switch queues and
-the workload are identical), so those 54 runs stand. `final_report.py` warns about the two
-commits for this reason. To reproduce:
+`abab5b8`, rerun after the incoming budget was made the default. Between the two commits nothing
+the TCP and baseline runs use changed (`src/homa_baseline/`, `tcp_app.py`, the topology, the
+switch queues and the workload are identical), so those 54 runs stand. `final_report.py` warns
+about the two commits for this reason. To reproduce:
 
 ```bash
 bash experiments/run_final.sh results/final       # about 45 minutes; finished runs are skipped
@@ -610,23 +734,23 @@ Small-message (≤ 1.4 KB) P99:
 
 | Condition | TCP stream | TCP per message | Baseline | homa_lite |
 |---|---|---|---|---|
-| No loss | 1.4 s | 1.2 s | 9.0 ms | 11 ms |
-| 1% loss | 1.9 s | 1.2 s | lost | 17 ms |
-| 3% loss | 1.9 s | 1.3 s | lost | 308 ms |
-| Incast, 8 senders | 1.7 s | 1.3 s | 18 ms | 24 ms |
-| 100 ms RTT | 4.9 s | 1.8 s | 59 ms | 141 ms |
-| 100 ms RTT, 1% loss | 12.2 s | 1.5 s | 64 ms | 452 ms |
+| No loss | 1.4 s | 1.2 s | 9.0 ms | 8.1 ms |
+| 1% loss | 1.9 s | 1.2 s | lost | 11 ms |
+| 3% loss | 1.9 s | 1.3 s | lost | 310 ms |
+| Incast, 8 senders | 1.7 s | 1.3 s | 18 ms | 12 ms |
+| 100 ms RTT | 4.9 s | 1.8 s | 59 ms | 87 ms |
+| 100 ms RTT, 1% loss | 12.2 s | 1.5 s | 64 ms | 97 ms |
 
 Large-message (> 100 KB) P99:
 
 | Condition | TCP stream | TCP per message | Baseline | homa_lite |
 |---|---|---|---|---|
-| No loss | 2.1 s | 1.9 s | 2.7 s | 2.6 s |
-| 1% loss | 2.3 s | 2.2 s | 3.6 s | 4.4 s |
-| 3% loss | 2.4 s | 3.5 s | 5.6 s | 3.8 s |
-| Incast, 8 senders | 2.3 s | 3.3 s | 4.5 s | 4.0 s |
-| 100 ms RTT | 5.2 s | 5.2 s | lost | 4.2 s |
-| 100 ms RTT, 1% loss | 12.4 s | 6.2 s | lost | 4.6 s |
+| No loss | 2.1 s | 1.9 s | 2.7 s | 2.7 s |
+| 1% loss | 2.3 s | 2.2 s | 3.6 s | 3.3 s |
+| 3% loss | 2.4 s | 3.5 s | 5.6 s | 5.3 s |
+| Incast, 8 senders | 2.3 s | 3.3 s | 4.5 s | 4.2 s |
+| 100 ms RTT | 5.2 s | 5.2 s | lost | 3.5 s |
+| 100 ms RTT, 1% loss | 12.4 s | 6.2 s | lost | 3.8 s |
 
 Throughput (Mbit/s) and messages lost (%):
 
@@ -634,10 +758,10 @@ Throughput (Mbit/s) and messages lost (%):
 |---|---|---|---|---|
 | No loss | 6.88 / 0 | 6.88 / 0 | 6.88 / 0 | 6.88 / 0 |
 | 1% loss | 6.67 / 0 | 6.78 / 0 | 6.81 / 1.0 | 6.88 / 0 |
-| 3% loss | 6.88 / 0 | 6.67 / 0 | 6.67 / 2.4 | 6.81 / 0 |
+| 3% loss | 6.88 / 0 | 6.67 / 0 | 6.67 / 2.4 | 6.84 / 0 |
 | Incast, 8 senders | 7.95 / 0 | 7.81 / 0 | 7.93 / 0 | 7.91 / 0 |
 | 100 ms RTT | 6.86 / 0 | 6.76 / 0 | 3.25 / 1.3 | 6.83 / 0 |
-| 100 ms RTT, 1% loss | 5.47 / 0 | 6.70 / 0 | 3.18 / 1.8 | 6.73 / 0 |
+| 100 ms RTT, 1% loss | 5.47 / 0 | 6.70 / 0 | 3.18 / 1.8 | 6.72 / 0 |
 
 ![Small-message P99](figures/final-small-p99.png)
 ![Large-message P99](figures/final-large-p99.png)
@@ -651,45 +775,48 @@ What this shows:
   100 ms RTT and 1% loss, seed 3, where one connection was stuck behind a 664 KB message and its
   last 24 messages were never sent before the run ended.
 - **Small messages.** Both Homa versions keep small-message P99 in milliseconds without loss and
-  during incast (baseline 9 and 18 ms, `homa_lite` 11 and 24 ms), against 1.2–1.7 s for TCP.
+  during incast (baseline 9 and 18 ms, `homa_lite` 8.1 and 12 ms), against 1.2–1.7 s for TCP.
   Under loss the baseline's P99 is "lost", because a lost single-packet message cannot be
   recovered. `homa_lite` recovers it, but only through the sender's 300 ms `PING`: fast loss
   recovery repairs gaps in messages the receiver knows about, and the receiver never learns of a
-  message whose only packet was lost. The 3% loss P99 of 308 ms is that timer (range
-  308–309 ms). At 1% loss about 1% of small messages are lost, so the P99 falls on the edge and
-  varies between seeds (13–308 ms). At 100 ms RTT with 1% loss the same recovery also pays the
-  longer path: 452 ms in two of the three seeds (range 146–453 ms), against the baseline's 64 ms,
-  which however loses 1.8% of its messages outright.
+  message whose only packet was lost. The 3% loss P99 of 310 ms is that timer (range
+  309–310 ms). At 1% loss about 1% of small messages are lost, so the P99 falls on the edge and
+  varies between seeds (11–309 ms). On the 100 ms path `homa_lite`'s 87 ms is within 40 ms of the
+  50 ms one-way delay; the baseline's 59 ms looks better, but it loses 1.3% of its messages and
+  reaches half the throughput.
 - **100 ms RTT.** The baseline's fixed grant window caps throughput at 3.25 Mbit/s and its large
   messages time out. `homa_lite`'s RTT-sized window reaches 6.83 Mbit/s, the same as TCP, and has
-  the lowest large-message P99 of the four (4.2 s, TCP 5.2 s). The cost: small-message P99 of
-  141 ms against the baseline's 59 ms, and about 1,400 switch drops per run (1,228–3,671), mostly
-  in priorities 0–2 (data of demoted messages, see the grant window section) and 7 (resends).
+  the lowest large-message P99 of the four (3.5 s, TCP 5.2 s). The incoming budget removed most of
+  the drops the large window used to cause there (see below).
 - **Long RTT with loss** is where stream TCP does worst: 5.5 Mbit/s, small P99 12 s, large P99
-  12 s. `homa_lite` keeps 6.7 Mbit/s and a large P99 of 4.6 s.
+  12 s. `homa_lite` keeps 6.7 Mbit/s and a large P99 of 3.8 s.
 - **Large messages on the short path** still finish later with Mini-Homa than with TCP (no
-  loss: 2.6 s against 1.9–2.1 s; 3% loss: 3.8 s against 2.4–3.5 s). SRPT serves shorter messages
-  first. The starvation guard bounds the worst case but does not close the gap.
+  loss: 2.7 s against 1.9–2.1 s; 3% loss: 5.3 s against 2.4–3.5 s). SRPT serves shorter messages
+  first. The starvation guard bounds the worst case but does not close the gap. At 3% loss the
+  P99 was 3.8 s before the budget, within overlapping ranges (3.8–9.3 s with the budget,
+  3.5–9.4 s without). A possible reason is that lost packets count as incoming until they are
+  recovered, so the budget may hold back grants during recovery; this is not tested.
 - **Incast.** Both Homa versions finish a synchronized burst in about half a second (median
-  484 ms for the baseline, 597 ms for `homa_lite`), against 1.3–1.4 s for TCP. `homa_lite` still
-  drops packets in the lowest priority: 1,273, 174 and 76 per run over the three seeds, all at
-  priority 0 except 102 at priority 1 in the first; `RESEND` recovers them. The same happens in
-  one of the three no-loss runs (341 drops, 305 of them at priority 0). The receiver limits each
-  message's granted-but-not-received bytes but not the total over all messages, so the lowest
-  priorities' queues can overflow.
+  484 ms for the baseline, 489 ms for `homa_lite`), against 1.3–1.4 s for TCP. `homa_lite` drops
+  far less than before the budget (median 59 per run, range 10–744).
 
-Effect of fast loss recovery (#9) on the final runs, `homa_lite` at `4b559dc` (before) and
-`a8bd85b` (after), median (range) over the same three seeds:
+Effect of the later `homa_lite` changes on the final runs, median (range) over the same three
+seeds. Fast loss recovery: `4b559dc` (before) to `a8bd85b` (after). Incoming budget: `a8bd85b`
+(before) to `abab5b8` (after).
 
-| Condition | Large goodput, Mbit/s, before → after | Large P99, before → after |
-|---|---|---|
-| 1% loss | 3.35 (2.59–3.56) → 4.26 (3.56–5.69) | 3.2 s (2.9–9.1 s) → 4.4 s (2.9–9.5 s) |
-| 3% loss | 1.95 (1.92–2.30) → 3.13 (2.31–3.56) | 4.7 s (4.6–10.4 s) → 3.8 s (3.5–9.4 s) |
+| Change | Condition | Metric | Before | After |
+|---|---|---|---|---|
+| Fast loss recovery | 1% loss | Large goodput | 3.35 (2.59–3.56) Mbit/s | 4.26 (3.56–5.69) Mbit/s |
+| Fast loss recovery | 3% loss | Large goodput | 1.95 (1.92–2.30) Mbit/s | 3.13 (2.31–3.56) Mbit/s |
+| Incoming budget | Incast | Switch drops | 174 (76–1,273) | 59 (10–744) |
+| Incoming budget | Incast | Burst time P50 | 597 ms | 489 ms |
+| Incoming budget | Incast | Small P99 | 24 ms | 12 ms |
+| Incoming budget | 100 ms RTT | Switch drops | 1,356 (1,228–3,671) | 55 (5–206) |
+| Incoming budget | 100 ms RTT | Medium P99 | 642 ms | 377 ms |
+| Incoming budget | 100 ms RTT, 1% loss | Switch drops | 1,564 (778–2,233) | 141 (126–297) |
 
-Large messages move faster under loss: their goodput rises at both loss rates, and at 3% the
-ranges do not overlap. The large-message P99 moves both ways, inside overlapping ranges, so it
-shows no clear effect. The controlled comparison (fast recovery off and on at the same commit) is
-in [fast-resend/tables.md](fast-resend/tables.md).
+The controlled comparisons, with each change off and on at the same commit, are in
+[fast-resend/tables.md](fast-resend/tables.md) and in "homa_lite: incoming budget" above.
 
 Notes on reading the numbers:
 
@@ -699,5 +826,4 @@ Notes on reading the numbers:
   transport kept up with the workload, not its peak rate.
 - netem's loss is random and not seeded, and TCP's percentiles vary widely between seeds (small
   P99 without loss: 1.3–6.4 s). Differences smaller than the ranges in
-  [final-comparison/tables.md](final-comparison/tables.md) should not be read as real; the
-  large-message P99 at 1% loss in the table above is an example.
+  [final-comparison/tables.md](final-comparison/tables.md) should not be read as real.

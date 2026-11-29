@@ -3,12 +3,13 @@
 
     python3 experiments/budget_report.py results/budget [--figure PREFIX]
 
-Expects <root>/<setting>/seed<k>_r<n>/. For each setting it reports the median over all runs
-(three seeds, two runs each) and the range (min-max) of: switch drops at priority 0 and in total,
-duplicate data received, the peak of incoming bytes, incast burst completion time, P99 latency
-by message size (lost messages count as timeouts), throughput and delivered messages. The table
-goes to stdout and <root>/budget_table.md, one row per run to <root>/budget_runs.csv, and with
---figure a PNG and PDF of drops, duplicates and burst time per setting.
+Expects <root>/<setting>/seed<k>_r<n>/. For each setting it reports the median over all its
+runs (the Runs column gives the count) and the range (min-max) of: switch drops at priority 0
+and in total, duplicate data received, the peak of incoming bytes, incast burst completion time,
+P99 latency by message size (lost messages count as timeouts), throughput and delivered
+messages. The table goes to stdout and <root>/budget_table.md, one row per run to
+<root>/budget_runs.csv, and with --figure a PNG and PDF of drops, duplicates and burst time per
+setting.
 """
 
 import argparse
@@ -84,8 +85,8 @@ def collect(root: Path) -> list[dict]:
 
 def table(rows: list[dict]) -> str:
     out = [
-        "Median over all runs (3 seeds × 2 runs), range (min–max) in parentheses. P99 counts lost",
-        "messages as timeouts. Small ≤ 1.4 KB, medium 15–100 KB, large > 100 KB.",
+        "Median over all runs of a setting (the Runs column), range (min–max) in parentheses.",
+        "P99 counts lost messages as timeouts. Small ≤ 1.4 KB, medium 15–100 KB, large > 100 KB.",
         "",
         "| Setting | Runs | " + " | ".join(t for _, t, _ in METRICS) + " |",
         "|---" * (len(METRICS) + 2) + "|",
