@@ -18,6 +18,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
 from cutoffs import apply_auto_cutoffs
 from homa_app import load_config
 from mininet.log import setLogLevel
@@ -81,7 +82,11 @@ def main() -> int:
     p.add_argument("--port", type=int, default=9000)
     p.add_argument("--trace", action="store_true", help="write per-packet traces (Homa only)")
     p.add_argument("--pcap", action="store_true", help="tcpdump on rx-eth0 and s1-eth0")
-    p.add_argument("--auto-cutoffs", action="store_true", help="compute unsched_cutoffs automatically for homa only")
+    p.add_argument(
+        "--auto-cutoffs",
+        action="store_true",
+        help="compute unsched_cutoffs automatically for homa only",
+    )
     a = p.parse_args()
 
     if a.auto_cutoffs and a.transport == "tcp":
@@ -110,7 +115,11 @@ def main() -> int:
         "commit": git_commit(),
         "priority_queues": a.transport != "tcp" and not a.no_priority,
         "homa_config": a.homa_config,
-        "unsched_cutoffs": (None if a.transport == "tcp" else list(load_config(a.transport, a.homa_config).unsched_cutoffs))
+        "unsched_cutoffs": (
+            None
+            if a.transport == "tcp"
+            else list(load_config(a.transport, a.homa_config).unsched_cutoffs)
+        ),
     }
     (out / "meta.json").write_text(json.dumps(meta, indent=1))
     print(
