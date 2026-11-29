@@ -39,6 +39,16 @@ class HomaConfig(base.HomaConfig):
     # baseline's fixed window of rtt_bytes to 2 * rtt_bytes for every message).
     adaptive_window: bool = True
 
+    # Receiver: limit on incoming bytes, everything granted (or sent unscheduled) but not yet
+    # received, summed over all messages. Each message's window is limited, but with overcommit
+    # and with messages that SRPT has demoted the total is not, and during incast it can exceed
+    # what one switch priority queue holds (100 packets, 140 KB), which then drops packets.
+    # Grants are made in SRPT order until the budget is used, so the shortest messages still go
+    # first; the starvation guard's grants obey it too. The limit is never below the top
+    # message's window plus rtt_bytes, so on a long path the top message can still fill the
+    # link. 0 turns the limit off.
+    max_incoming: int = 0
+
     # Receiver, fast resend tier 1: request a gap once it is resend_interval old, even while
     # data keeps arriving (the baseline only asks after the whole message goes quiet).
     gap_timer: bool = True
