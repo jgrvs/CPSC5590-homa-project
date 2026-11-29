@@ -1,8 +1,6 @@
-"""homa_lite fast resend: tier 1 (per-gap timer) and tier 2 (data past the gap + hold).
-"""
+"""homa_lite fast resend: tier 1 (per-gap timer) and tier 2 (data past the gap + hold)."""
 
 from fakes import FakeClock
-
 from homa_lite.config import HomaConfig
 from homa_lite.protocol import DataPacket, ResendPacket
 from homa_lite.receiver import Receiver
@@ -60,7 +58,7 @@ def test_resends_are_rate_limited():
     h.feed([0] + list(range(2, 160)))
     times = h.resends(P)
     assert len(times) >= 2
-    assert all(b - a >= INTERVAL - 1e-9 for a, b in zip(times, times[1:]))
+    assert all(b - a >= INTERVAL - 1e-9 for a, b in zip(times, times[1:], strict=False))
 
 
 def test_no_double_request_when_baseline_timer_fires():
@@ -105,8 +103,10 @@ def test_gap_state_cleared_on_complete():
     assert KEY not in h.rx.active
     assert h.rx.gap_seen == {} and h.rx.gap_resent == {} and h.rx.gap_ends == {}
 
+
 def test_counters_exported_to_transport_stats():
     import collections
+
     from homa_lite.transport import Transport
 
     h = Harness(TIER1)
@@ -118,6 +118,7 @@ def test_counters_exported_to_transport_stats():
     assert t.stats["rx_gap_timer_resends"] == 2
     assert t.stats["rx_fast_resends"] == 3
     assert t.stats["rx_duplicate_bytes"] == P
+
 
 def test_tier1_waits_longer_on_a_long_rtt():
     # Measured RTT 100 ms -> interval = max(200 ms, 4 * 100 ms) = 400 ms.

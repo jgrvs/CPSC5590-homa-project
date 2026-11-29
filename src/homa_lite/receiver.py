@@ -28,12 +28,14 @@ class Receiver(base.Receiver):
         self.min_rtt: dict[Addr, float] = {}
         self.rtt_probe: dict[tuple[Addr, int], tuple[int, float]] = {}
         # used for fast resend: for each message, the first time we saw each gap and the last time
-        self.gap_seen: dict[Key, dict[int, float]] = {}    # msg key -> {gap start offset: first seen}
-        self.gap_resent: dict[Key, dict[int, float]] = {}  # msg key -> {gap start offset: last RESEND}
-        self.gap_ends: dict[Key, dict[int, int]] = {}     # msg key -> {gap start offset: gap end}
-        self.fast_resends = 0          # stats: RESENDs sent by tier 2
-        self.gap_timer_resends = 0     # stats: RESENDs sent by tier 1
-        self.duplicate_bytes = 0       # stats: payload bytes received that we already had
+        self.gap_seen: dict[Key, dict[int, float]] = {}  # msg key -> {gap start offset: first seen}
+        self.gap_resent: dict[
+            Key, dict[int, float]
+        ] = {}  # msg key -> {gap start offset: last RESEND}
+        self.gap_ends: dict[Key, dict[int, int]] = {}  # msg key -> {gap start offset: gap end}
+        self.fast_resends = 0  # stats: RESENDs sent by tier 2
+        self.gap_timer_resends = 0  # stats: RESENDs sent by tier 1
+        self.duplicate_bytes = 0  # stats: payload bytes received that we already had
 
     def on_packet(self, src: Addr, pkt: Packet) -> InMessage | None:
         if isinstance(pkt, PingPacket):
@@ -196,7 +198,7 @@ class Receiver(base.Receiver):
     def _update_gaps(self, msg: InMessage, now: float) -> None:
         if not (self.config.gap_timer or self.config.fast_resend) or not msg.ranges:
             return
-        
+
         highest = msg.ranges[-1][1]
         current = dict(msg.gaps(highest))
 
@@ -232,7 +234,6 @@ class Receiver(base.Receiver):
         if rtt is None:
             return self.config.resend_interval
         return max(self.config.fast_resend_min_hold, 2 * rtt)
-
 
     def _fast_check(self, msg: InMessage, now: float) -> None:
         if not self.config.fast_resend:
