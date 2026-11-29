@@ -36,6 +36,15 @@ class Receiver(base.Receiver):
         self.fast_resends = 0  # stats: RESENDs sent by tier 2
         self.gap_timer_resends = 0  # stats: RESENDs sent by tier 1
         self.duplicate_bytes = 0  # stats: payload bytes received that we already had
+        # Incoming bytes: granted (or sent unscheduled) but not yet received, summed over all
+        # active messages. Each message is limited on its own, but nothing limits this total,
+        # and it is what can pile up in the switch queues during incast. Recorded as the peak,
+        # the peak of the part held by demoted messages (granted earlier, then pushed out of
+        # SRPT's top `overcommit` by shorter ones), and a time series (time, total, demoted).
+        self.peak_incoming = 0
+        self.peak_incoming_demoted = 0
+        self.incoming_trace: list[tuple[float, int, int]] = []
+        self.top_keys: set[Key] = set()  # the messages SRPT chose in its last grant pass
 
     def on_packet(self, src: Addr, pkt: Packet) -> InMessage | None:
         if isinstance(pkt, PingPacket):
@@ -107,13 +116,32 @@ class Receiver(base.Receiver):
         cfg = self.config
         now = self.clock()
         unused = max(0, (cfg.max_scheduled_priority + 1) - len(candidates))
+        self.top_keys = {m.key for m in candidates[: cfg.overcommit]}
+        # When the starvation guard is owed a grant and a message is waiting for one, keep room
+        # for it in the budget; otherwise SRPT would use all of it on every pass and the guard
+        # would never get a turn.
+        guard_waiting = self._guard_owed() and any(
+            m.scheduled and m.key not in self.top_keys for m in self.active.values()
+        )
+        limit = self._incoming_limit(
+            candidates, reserve=cfg.fifo_grant_increment if guard_waiting else 0
+        )
+        incoming = self.incoming_total() if limit is not None else 0
         for slot, msg in enumerate(candidates[: cfg.overcommit]):
             msg.priority = max(0, cfg.max_scheduled_priority - slot - unused)
             window = self._window(slot, msg)
             if msg.granted - msg.received < window - cfg.rtt_bytes:
+                target = min(msg.received + window, msg.total_len)
+                if limit is not None:
+                    # Incoming budget: grant only what still fits. Candidates are in SRPT order,
+                    # so once the budget is used up, every message after this one waits too.
+                    target = min(target, msg.granted + (limit - incoming))
+                    if target <= msg.granted:
+                        break
+                    incoming += _pending(target, msg.received) - _pending(msg.granted, msg.received)
                 if msg.key not in self.rtt_probe:
                     self.rtt_probe[msg.key] = (msg.granted, now)
-                msg.granted = min(msg.received + window, msg.total_len)
+                msg.granted = target
                 self.emit(
                     msg.src,
                     GrantPacket(msg.msg_id, msg.granted, msg.priority),
@@ -134,14 +162,83 @@ class Receiver(base.Receiver):
         self.srpt_granted_total += granted
 
         f = self.config.fifo_grant_fraction
-        if f <= 0:
-            return
-        threshold = self.config.fifo_grant_increment * (1 - f) / f
-        if self.srpt_granted >= threshold and self._fifo_grant():
-            self.srpt_granted -= threshold
-        # Without a message to give it to, keep at most one FIFO grant owed: a share that went
-        # unused while nothing was starving should not turn into a burst later.
-        self.srpt_granted = min(self.srpt_granted, threshold)
+        if f > 0:
+            threshold = self._guard_threshold()
+            if self.srpt_granted >= threshold and self._fifo_grant():
+                self.srpt_granted -= threshold
+            # Without a message to give it to, keep at most one FIFO grant owed: a share that
+            # went unused while nothing was starving should not turn into a burst later.
+            self.srpt_granted = min(self.srpt_granted, threshold)
+        self._record_incoming()
+
+    # -- incoming bytes ---------------------------------------------------------------------------
+
+    def incoming_bytes(self) -> tuple[int, int]:
+        """(total, demoted): bytes granted or sent unscheduled but not yet received, summed over
+        all active messages, and the part of them held by demoted messages.
+
+        A demoted message was granted beyond its unscheduled bytes, still needs grants, and is
+        not among the `overcommit` messages SRPT chose in its last grant pass (top_keys, reused
+        so this costs no extra sort): shorter messages pushed it out, and the bytes it was
+        already granted are still on their way. Messages that are fully granted and finishing,
+        and new messages whose unscheduled bytes are arriving, count in the total only.
+        """
+        total = demoted = 0
+        for m in self.active.values():
+            pending = _pending(m.granted, m.received)
+            total += pending
+            if m.key not in self.top_keys and m.scheduled and m.granted > m.unsched_limit:
+                demoted += pending
+        return total, demoted
+
+    def incoming_total(self) -> int:
+        """Bytes granted or sent unscheduled but not yet received, summed over active messages."""
+        return sum(_pending(m.granted, m.received) for m in self.active.values())
+
+    # -- incoming budget ------------------------------------------------------------------------
+
+    def _incoming_limit(self, candidates: list[InMessage], reserve: int = 0) -> int | None:
+        """The incoming budget for this grant pass, or None when max_incoming is 0 (off).
+
+        `reserve` bytes are held back (for the starvation guard). The result is never below the
+        top SRPT message's window plus rtt_bytes: on a long path that window is one
+        bandwidth-delay product, and a smaller budget would stop the top message from filling
+        the link (the 100 ms RTT problem the RTT-sized window fixed). The extra rtt_bytes leaves
+        room for one new message's unscheduled bytes.
+        """
+        cfg = self.config
+        if cfg.max_incoming <= 0:
+            return None
+        limit = cfg.max_incoming - reserve
+        if not candidates:
+            return limit
+        return max(limit, self._window(0, candidates[0]) + cfg.rtt_bytes)
+
+    # -- incoming bytes (measurement) ---------------------------------------------------------
+
+    def incoming_stats(self) -> dict[str, int]:
+        """The peaks, as they go into the run's statistics."""
+        return {
+            "rx_peak_incoming": self.peak_incoming,
+            "rx_peak_incoming_demoted": self.peak_incoming_demoted,
+        }
+
+    def _record_incoming(self) -> None:
+        total, demoted = self.incoming_bytes()
+        self.peak_incoming = max(self.peak_incoming, total)
+        self.peak_incoming_demoted = max(self.peak_incoming_demoted, demoted)
+        last = self.incoming_trace[-1] if self.incoming_trace else None
+        if last is None or (last[1], last[2]) != (total, demoted):
+            self.incoming_trace.append((self.clock(), total, demoted))
+
+    def _guard_threshold(self) -> float:
+        """SRPT bytes between two guard grants, so the guard gets fifo_grant_fraction of all."""
+        f = self.config.fifo_grant_fraction
+        return self.config.fifo_grant_increment * (1 - f) / f
+
+    def _guard_owed(self) -> bool:
+        f = self.config.fifo_grant_fraction
+        return f > 0 and self.srpt_granted >= self._guard_threshold()
 
     def _fifo_grant(self) -> bool:
         """Grant fifo_grant_increment more bytes to the oldest message SRPT is not serving."""
@@ -156,6 +253,12 @@ class Receiver(base.Receiver):
             # in-flight limit SRPT grants respect, or the queue at the switch grows.
             return False
         new = min(msg.granted + cfg.fifo_grant_increment, msg.total_len)
+        limit = self._incoming_limit(self._candidates())
+        added = _pending(new, msg.received) - _pending(msg.granted, msg.received)
+        if limit is not None and self.incoming_total() + added > limit:
+            # The incoming budget is used up; the guard waits like any other grant. Data keeps
+            # arriving, so room comes back, and the guard's turn is kept (see _schedule_grants).
+            return False
         self.fifo_granted_total += new - msg.granted
         msg.granted = new
         # Top scheduled priority: at the bottom levels these bytes would wait in the switch
@@ -319,3 +422,10 @@ class Receiver(base.Receiver):
         if rtt is None:
             return self.config.resend_interval
         return max(self.config.resend_interval, self.config.gap_timer_rtt_mult * rtt)
+
+
+def _pending(granted: int, received: int) -> int:
+    """Bytes of a message granted but not yet received. A sender sends whole packets, so a
+    message can receive up to one packet more than it was granted: that is nothing still in
+    flight, not a negative amount."""
+    return max(0, granted - received)

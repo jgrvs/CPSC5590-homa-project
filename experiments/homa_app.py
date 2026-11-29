@@ -75,8 +75,17 @@ def run_receiver(a) -> int:
     finally:
         out.close()
         stats = dict(t.stats, udp=udp_counters())
+        if hasattr(t.receiver, "incoming_stats"):
+            # homa_lite: the final peaks (the copy in t.stats is refreshed per DATA packet only).
+            stats.update(t.receiver.incoming_stats())
         t.close()
         (Path(a.out) / "receiver_stats.json").write_text(json.dumps(stats, indent=1))
+        # homa_lite also records its incoming bytes over time (see Receiver.incoming_bytes).
+        trace = getattr(t.receiver, "incoming_trace", None)
+        if trace:
+            with open(Path(a.out) / "receiver_incoming.csv", "w") as f:
+                f.write("t_s,incoming_bytes,demoted_bytes\n")
+                f.writelines(f"{ts:.6f},{total},{demoted}\n" for ts, total, demoted in trace)
         print(f"receiver: {count} messages, stats {stats}")
     return 0
 

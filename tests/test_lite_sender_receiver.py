@@ -175,7 +175,9 @@ def test_single_candidate_uses_lowest_scheduled_level():
 
 
 def test_overcommit_limits_concurrent_grants():
-    w = World()
+    # Overcommit on its own: with homa_lite's incoming budget (on by default) four windows do not
+    # all fit, so it is switched off here; tests/test_lite_budget.py covers the budget.
+    w = World(HomaConfig(max_incoming=0))
     for i, s in enumerate([S1, S2, S3, S4, S5]):
         w.send(s, payload(100_000 + i * 1000))
     w.step()

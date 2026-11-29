@@ -79,6 +79,9 @@ class Transport(base.Transport):
         self.stats["rx_fast_resends"] = rx.fast_resends  # tier 2: data past the gap + hold
         self.stats["rx_gap_timer_resends"] = rx.gap_timer_resends  # tier 1: gap older than interval
         self.stats["rx_duplicate_bytes"] = rx.duplicate_bytes  # spurious-retransmission cost
+        # Most bytes ever granted but not yet received, over all messages and over demoted
+        # ones (see Receiver.incoming_bytes).
+        self.stats.update(rx.incoming_stats())
 
     def _emit(self, dest: Addr, pkt: Packet, priority: int) -> None:
         if self._trace:
