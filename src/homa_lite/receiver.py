@@ -36,6 +36,14 @@ class Receiver(base.Receiver):
         self.fast_resends = 0  # stats: RESENDs sent by tier 2
         self.gap_timer_resends = 0  # stats: RESENDs sent by tier 1
         self.duplicate_bytes = 0  # stats: payload bytes received that we already had
+        # Incoming bytes: granted (or sent unscheduled) but not yet received, summed over all
+        # active messages. Each message is limited on its own, but nothing limits this total,
+        # and it is what can pile up in the switch queues during incast. Recorded as the peak,
+        # the peak of the part held by messages outside SRPT's top `overcommit` (pushed out by
+        # shorter ones, or not scheduled at all), and a time series (time, total, outside).
+        self.peak_incoming = 0
+        self.peak_incoming_unserved = 0
+        self.incoming_trace: list[tuple[float, int, int]] = []
 
     def on_packet(self, src: Addr, pkt: Packet) -> InMessage | None:
         if isinstance(pkt, PingPacket):
@@ -134,14 +142,38 @@ class Receiver(base.Receiver):
         self.srpt_granted_total += granted
 
         f = self.config.fifo_grant_fraction
-        if f <= 0:
-            return
-        threshold = self.config.fifo_grant_increment * (1 - f) / f
-        if self.srpt_granted >= threshold and self._fifo_grant():
-            self.srpt_granted -= threshold
-        # Without a message to give it to, keep at most one FIFO grant owed: a share that went
-        # unused while nothing was starving should not turn into a burst later.
-        self.srpt_granted = min(self.srpt_granted, threshold)
+        if f > 0:
+            threshold = self.config.fifo_grant_increment * (1 - f) / f
+            if self.srpt_granted >= threshold and self._fifo_grant():
+                self.srpt_granted -= threshold
+            # Without a message to give it to, keep at most one FIFO grant owed: a share that
+            # went unused while nothing was starving should not turn into a burst later.
+            self.srpt_granted = min(self.srpt_granted, threshold)
+        self._record_incoming()
+
+    # -- incoming bytes (measurement) -----------------------------------------------------------
+
+    def incoming_bytes(self) -> tuple[int, int]:
+        """(total, outside): bytes granted or sent unscheduled but not yet received, over all
+        active messages, and the part of them held by messages outside SRPT's top `overcommit`."""
+        served = {m.key for m in self._candidates()[: self.config.overcommit]}
+        total = outside = 0
+        for m in self.active.values():
+            # A sender sends whole packets, so a message can receive up to one packet more than
+            # it was granted; that is nothing still in flight, not a negative amount.
+            pending = max(0, m.granted - m.received)
+            total += pending
+            if m.key not in served:
+                outside += pending
+        return total, outside
+
+    def _record_incoming(self) -> None:
+        total, outside = self.incoming_bytes()
+        self.peak_incoming = max(self.peak_incoming, total)
+        self.peak_incoming_unserved = max(self.peak_incoming_unserved, outside)
+        last = self.incoming_trace[-1] if self.incoming_trace else None
+        if last is None or (last[1], last[2]) != (total, outside):
+            self.incoming_trace.append((self.clock(), total, outside))
 
     def _fifo_grant(self) -> bool:
         """Grant fifo_grant_increment more bytes to the oldest message SRPT is not serving."""
