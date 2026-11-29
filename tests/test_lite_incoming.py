@@ -7,7 +7,9 @@ from test_lite_sender_receiver import S1, S2, S3, S4, S5, World, payload
 
 from homa_lite.config import HomaConfig
 
-CFG = HomaConfig()
+# The measurement is checked on the receiver without the incoming budget (max_incoming=0), so
+# the expected totals follow from the windows alone; tests/test_lite_budget.py covers the budget.
+CFG = HomaConfig(max_incoming=0)
 
 
 def pending(w: World) -> dict:

@@ -47,7 +47,11 @@ class HomaConfig(base.HomaConfig):
     # first; the starvation guard's grants obey it too. The limit is never below the top
     # message's window plus rtt_bytes, so on a long path the top message can still fill the
     # link. 0 turns the limit off.
-    max_incoming: int = 0
+    # 40 KB was the best of 40, 60, 80 and 120 KB under 8-sender incast (priority-0 drops,
+    # median over 3 seeds x 2 runs: 165 -> 52), and at 100 ms RTT it cut switch drops from about
+    # 1,400 to 11 per run at the same throughput (experiments/run_budget_sweep.sh,
+    # run_budget_conditions.sh). Larger values change little: the total rarely exceeds them.
+    max_incoming: int = 40_000
 
     # Receiver, fast resend tier 1: request a gap once it is resend_interval old, even while
     # data keeps arriving (the baseline only asks after the whole message goes quiet).

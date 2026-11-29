@@ -25,8 +25,8 @@ def pending(w: World, src) -> int:
     return max(0, m.granted - m.received)
 
 
-def test_off_by_default_and_a_limit_that_never_binds_changes_nothing():
-    assert HomaConfig().max_incoming == 0
+def test_on_by_default_and_a_limit_that_never_binds_changes_nothing():
+    assert HomaConfig().max_incoming > 0  # chosen by experiment, see config.py
 
     def packets(cfg):
         w = incast(cfg)
@@ -34,7 +34,7 @@ def test_off_by_default_and_a_limit_that_never_binds_changes_nothing():
             w.step()
         return [(src, dest, pkt) for src, dest, pkt, _ in w.net.log]
 
-    assert packets(HomaConfig()) == packets(HomaConfig(max_incoming=10**9))
+    assert packets(HomaConfig(max_incoming=0)) == packets(HomaConfig(max_incoming=10**9))
 
 
 def test_total_never_exceeds_the_budget():
@@ -48,7 +48,7 @@ def test_total_never_exceeds_the_budget():
         peak = max(peak, total)
     assert peak > 30_000  # the budget is used, not just respected
     # Without the budget the same incast keeps more in flight.
-    w = incast(HomaConfig())
+    w = incast(HomaConfig(max_incoming=0))
     w.step()
     assert w.receiver.incoming_total() > cfg.max_incoming
 
