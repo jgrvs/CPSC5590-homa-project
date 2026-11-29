@@ -2,7 +2,7 @@
 
 - **Date:** YYYY-MM-DD
 - **Who:** name
-- **Tool / model:** e.g. Claude Code (Opus), ChatGPT
+- **Tool / model:** Claude
 - **Stage:** brainstorming | architecture | baseline code | extension code | debugging | tests | experiments | analysis | docs
 - **Related commit / PR:**
 
