@@ -39,10 +39,10 @@ class Receiver(base.Receiver):
         # Incoming bytes: granted (or sent unscheduled) but not yet received, summed over all
         # active messages. Each message is limited on its own, but nothing limits this total,
         # and it is what can pile up in the switch queues during incast. Recorded as the peak,
-        # the peak of the part held by messages outside SRPT's top `overcommit` (pushed out by
-        # shorter ones, or not scheduled at all), and a time series (time, total, outside).
+        # the peak of the part held by demoted messages (granted earlier, then pushed out of
+        # SRPT's top `overcommit` by shorter ones), and a time series (time, total, demoted).
         self.peak_incoming = 0
-        self.peak_incoming_unserved = 0
+        self.peak_incoming_demoted = 0
         self.incoming_trace: list[tuple[float, int, int]] = []
         self.top_keys: set[Key] = set()  # the messages SRPT chose in its last grant pass
 
@@ -156,26 +156,39 @@ class Receiver(base.Receiver):
     # -- incoming bytes (measurement) -----------------------------------------------------------
 
     def incoming_bytes(self) -> tuple[int, int]:
-        """(total, outside): bytes granted or sent unscheduled but not yet received, over all
-        active messages, and the part of them held by messages outside the top `overcommit`
-        SRPT chose in its last grant pass (top_keys; reused so this costs no extra sort)."""
-        total = outside = 0
+        """(total, demoted): bytes granted or sent unscheduled but not yet received, summed over
+        all active messages, and the part of them held by demoted messages.
+
+        A demoted message was granted beyond its unscheduled bytes, still needs grants, and is
+        not among the `overcommit` messages SRPT chose in its last grant pass (top_keys, reused
+        so this costs no extra sort): shorter messages pushed it out, and the bytes it was
+        already granted are still on their way. Messages that are fully granted and finishing,
+        and new messages whose unscheduled bytes are arriving, count in the total only.
+        """
+        total = demoted = 0
         for m in self.active.values():
             # A sender sends whole packets, so a message can receive up to one packet more than
             # it was granted; that is nothing still in flight, not a negative amount.
             pending = max(0, m.granted - m.received)
             total += pending
-            if m.key not in self.top_keys:
-                outside += pending
-        return total, outside
+            if m.key not in self.top_keys and m.scheduled and m.granted > m.unsched_limit:
+                demoted += pending
+        return total, demoted
+
+    def incoming_stats(self) -> dict[str, int]:
+        """The peaks, as they go into the run's statistics."""
+        return {
+            "rx_peak_incoming": self.peak_incoming,
+            "rx_peak_incoming_demoted": self.peak_incoming_demoted,
+        }
 
     def _record_incoming(self) -> None:
-        total, outside = self.incoming_bytes()
+        total, demoted = self.incoming_bytes()
         self.peak_incoming = max(self.peak_incoming, total)
-        self.peak_incoming_unserved = max(self.peak_incoming_unserved, outside)
+        self.peak_incoming_demoted = max(self.peak_incoming_demoted, demoted)
         last = self.incoming_trace[-1] if self.incoming_trace else None
-        if last is None or (last[1], last[2]) != (total, outside):
-            self.incoming_trace.append((self.clock(), total, outside))
+        if last is None or (last[1], last[2]) != (total, demoted):
+            self.incoming_trace.append((self.clock(), total, demoted))
 
     def _fifo_grant(self) -> bool:
         """Grant fifo_grant_increment more bytes to the oldest message SRPT is not serving."""

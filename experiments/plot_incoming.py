@@ -5,7 +5,8 @@
 RUN_DIR is a homa_lite run made with --incast-every; it needs receiver_incoming.csv (written by
 homa_app.py for homa_lite) and the senders' sender_*.jsonl. "Incoming" is what the receiver has
 granted (or a sender sent unscheduled) but not yet received, summed over all messages; the second
-line is the part held by messages outside SRPT's top `overcommit` (see Receiver.incoming_bytes).
+line is the part held by demoted messages, granted earlier and then pushed out of SRPT's top
+`overcommit` by shorter ones (see Receiver.incoming_bytes).
 Bursts are found as messages of the incast size (50 KB by default, --incast-size) sent together.
 """
 
@@ -32,7 +33,7 @@ rows = list(csv.DictReader(open(run / "receiver_incoming.csv")))
 t0 = float(rows[0]["t_s"])
 ts = [float(r["t_s"]) - t0 for r in rows]
 total = [int(r["incoming_bytes"]) / 1e3 for r in rows]
-outside = [int(r["outside_top_bytes"]) / 1e3 for r in rows]
+demoted = [int(r["demoted_bytes"]) / 1e3 for r in rows]
 
 bursts = []
 for f in glob.glob(str(run / "sender_*.jsonl")):
@@ -61,7 +62,12 @@ for i, b in enumerate(starts):
     ax.axvline(b, color=BURST, linewidth=0.8, zorder=0, label="incast burst" if i == 0 else None)
 ax.step(ts, total, where="post", color="#2a78d6", linewidth=0.9, label="all messages")
 ax.step(
-    ts, outside, where="post", color="#eb6834", linewidth=0.9, label="messages outside SRPT's top 4"
+    ts,
+    demoted,
+    where="post",
+    color="#eb6834",
+    linewidth=0.9,
+    label="demoted messages (granted, then pushed out of SRPT's top 4)",
 )
 ax.axhline(
     queue_kb,
