@@ -38,3 +38,14 @@ class HomaConfig(base.HomaConfig):
     # Receiver: size the top message's grant window from the measured RTT (False: the
     # baseline's fixed window of rtt_bytes to 2 * rtt_bytes for every message).
     adaptive_window: bool = True
+
+    # Receiver, fast resend tier 1: request a gap once it is resend_interval old, even while
+    # data keeps arriving (the baseline only asks after the whole message goes quiet).
+    gap_timer: bool = True
+
+    # Receiver, fast resend tier 2: request a gap early once fast_resend_packets packets' worth
+    # of data has arrived past it and it has lasted max(fast_resend_min_hold, 2 * measured RTT).
+    # The hold lets packets reordered by the priority queues arrive before we call them lost.
+    fast_resend: bool = True
+    fast_resend_packets: int = 3
+    fast_resend_min_hold: float = 0.010

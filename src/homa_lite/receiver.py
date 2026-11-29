@@ -3,7 +3,7 @@ starvation guard (a share of grants for the oldest message), and a grant window 
 measured RTT."""
 
 from homa_baseline import receiver as base
-from homa_baseline.receiver import InMessage  # noqa: F401  (re-exported)
+from homa_baseline.receiver import InMessage, Key  # noqa: F401  (re-exported)
 
 from .protocol import (
     Addr,
@@ -27,6 +27,13 @@ class Receiver(base.Receiver):
         # the grant we are timing: (first byte it allowed, when it was sent).
         self.min_rtt: dict[Addr, float] = {}
         self.rtt_probe: dict[tuple[Addr, int], tuple[int, float]] = {}
+        # used for fast resend: for each message, the first time we saw each gap and the last time
+        self.gap_seen: dict[Key, dict[int, float]] = {}    # msg key -> {gap start offset: first seen}
+        self.gap_resent: dict[Key, dict[int, float]] = {}  # msg key -> {gap start offset: last RESEND}
+        self.gap_ends: dict[Key, dict[int, int]] = {}     # msg key -> {gap start offset: gap end}
+        self.fast_resends = 0          # stats: RESENDs sent by tier 2
+        self.gap_timer_resends = 0     # stats: RESENDs sent by tier 1
+        self.duplicate_bytes = 0       # stats: payload bytes received that we already had
 
     def on_packet(self, src: Addr, pkt: Packet) -> InMessage | None:
         if isinstance(pkt, PingPacket):
@@ -36,12 +43,26 @@ class Receiver(base.Receiver):
 
     def _on_data(self, src: Addr, pkt: DataPacket) -> InMessage | None:
         self._rtt_sample(src, pkt)
+        key = (src, pkt.msg_id)
+        before = self.active.get(key)
+        received_before = before.received if before is not None else 0
         done = super()._on_data(src, pkt)
+        which = done if done is not None else self.active.get(key)
+        if before is not None and which is not None:
+            new_bytes = which.received - received_before
+            self.duplicate_bytes += len(pkt.payload) - new_bytes
         if done is not None:
             # The baseline remembers a finished message for receiver_timeout (1 s); keep it
             # long enough that a sender whose DONE was lost still gets DONE for its PINGs.
             self.tombstones[done.key] = self.clock() + self.config.tombstone_lifetime
-        return done
+            self._forget_gaps(done.key)
+            return done
+        msg = self.active.get(key)
+        if msg is None:
+            return None
+        now = self.clock()
+        self._update_gaps(msg, now)
+        self._fast_check(msg, now)
 
     # -- grant window from the measured RTT -----------------------------------------------------
 
@@ -169,3 +190,124 @@ class Receiver(base.Receiver):
         # alone so PINGs cannot postpone loss recovery.
         msg.last_activity = self.clock()
         self.emit(src, GrantPacket(msg.msg_id, msg.granted, msg.priority), cfg.control_priority)
+
+    # -- fast resend --------------------------------------------------------------------------
+
+    def _update_gaps(self, msg: InMessage, now: float) -> None:
+        if not (self.config.gap_timer or self.config.fast_resend) or not msg.ranges:
+            return
+        
+        highest = msg.ranges[-1][1]
+        current = dict(msg.gaps(highest))
+
+        old_seen = self.gap_seen.get(msg.key, {})
+        old_resent = self.gap_resent.get(msg.key, {})
+        old_ends = self.gap_ends.get(msg.key, {})
+
+        new_seen, new_resent = {}, {}
+        for start, end in current.items():
+            if start in old_seen:
+                new_seen[start] = old_seen[start]
+                if start in old_resent:
+                    new_resent[start] = old_resent[start]
+            else:
+                overlapping = [s for s, e in old_ends.items() if s < end and start < e]
+                if overlapping:
+                    new_seen[start] = min(old_seen[s] for s in overlapping)
+                    times = [old_resent[s] for s in overlapping if s in old_resent]
+                    if times:
+                        new_resent[start] = max(times)
+                else:
+                    new_seen[start] = now
+        if new_seen:
+            self.gap_seen[msg.key] = new_seen
+            self.gap_resent[msg.key] = new_resent
+            self.gap_ends[msg.key] = current
+        else:
+            self._forget_gaps(msg.key)
+
+    def _hold(self, src: Addr) -> float:
+        """How long a gap must persist before tier 2 may request it"""
+        rtt = self.min_rtt.get(src)
+        if rtt is None:
+            return self.config.resend_interval
+        return max(self.config.fast_resend_min_hold, 2 * rtt)
+
+
+    def _fast_check(self, msg: InMessage, now: float) -> None:
+        if not self.config.fast_resend:
+            return
+        seen = self.gap_seen.get(msg.key)
+        if not seen:
+            return
+        highest = msg.ranges[-1][1]
+        threshold = self.config.fast_resend_packets * self.config.max_payload
+        hold = self._hold(msg.src)
+        for start, end in self.gap_ends[msg.key].items():
+            if highest - end < threshold:
+                continue
+            if now - seen[start] < hold:
+                continue
+            if self._request_gap(msg, start, end, now):
+                self.fast_resends += 1
+
+    def _request_gap(self, msg: InMessage, start: int, end: int, now: float) -> bool:
+        resent = self.gap_resent.setdefault(msg.key, {})
+        last = resent.get(start)
+        if last is not None and now - last < self.config.resend_interval:
+            return False
+        self.emit(
+            msg.src,
+            base.ResendPacket(msg.msg_id, start, end - start, msg.priority),
+            self.config.control_priority,
+        )
+        resent[start] = now
+        return True
+
+    def _forget_gaps(self, key: Key) -> None:
+        self.gap_seen.pop(key, None)
+        self.gap_resent.pop(key, None)
+        self.gap_ends.pop(key, None)
+
+    def on_timer(self, now: float) -> list[InMessage]:
+        baseline_due = {k for k, m in self.active.items() if now >= m.resend_deadline}
+        dropped = super().on_timer(now)
+        for message in dropped:
+            self._forget_gaps(message.key)
+        for key in baseline_due:
+            if key in self.gap_seen and key in self.active:
+                resent = self.gap_resent.setdefault(key, {})
+                for start in self.gap_seen[key]:
+                    resent[start] = now
+        if not self.config.gap_timer:
+            return dropped
+        interval = self.config.resend_interval
+        for key, seen in list(self.gap_seen.items()):
+            if key in baseline_due:
+                continue
+            msg = self.active.get(key)
+            if msg is None:
+                self._forget_gaps(key)
+                continue
+            for start, end in self.gap_ends[key].items():
+                if now - seen[start] >= interval:
+                    if self._request_gap(msg, start, end, now):
+                        self.gap_timer_resends += 1
+        return dropped
+
+    def next_deadline(self) -> float | None:
+        d = super().next_deadline()
+        if not self.config.gap_timer:
+            return d
+        interval = self.config.resend_interval
+        due = []
+        for key, seen in self.gap_seen.items():
+            resent = self.gap_resent.get(key, {})
+            for start, first in seen.items():
+                t = first + interval
+                if start in resent:
+                    t = max(t, resent[start] + interval)
+                due.append(t)
+        if d is not None:
+            due.append(d)
+        return min(due) if due else None

@@ -69,6 +69,16 @@ class Transport(base.Transport):
             if isinstance(pkt, DataPacket) and src in self.receiver.min_rtt:
                 # Expose the receiver's RTT estimate per sender in the run's statistics.
                 self.stats[f"min_rtt_ms {src[0]}"] = round(self.receiver.min_rtt[src] * 1e3, 2)
+            if isinstance(pkt, DataPacket):
+                # Copy the fast-resend counters after every DATA packet (see the method below).
+                self._export_fast_resend_stats()
+
+    def _export_fast_resend_stats(self) -> None:
+        # Copy the receiver's fast-resend counters into the run statistics.
+        rx = self.receiver
+        self.stats["rx_fast_resends"] = rx.fast_resends  # tier 2: data past the gap + hold
+        self.stats["rx_gap_timer_resends"] = rx.gap_timer_resends  # tier 1: gap older than interval
+        self.stats["rx_duplicate_bytes"] = rx.duplicate_bytes  # spurious-retransmission cost
 
     def _emit(self, dest: Addr, pkt: Packet, priority: int) -> None:
         if self._trace:
