@@ -278,6 +278,18 @@ def figures(rows: list[dict], out_dir: Path) -> None:
             ax.yaxis.set_major_locator(MaxNLocator(nbins=6, steps=[1, 2, 5, 10]))
         if time:
             ax.yaxis.set_major_formatter(FuncFormatter(time_tick))
+        if any_lost:
+            # Nothing above the "lost" line is a measured value: end the axis and its ticks there.
+            bottom = ax.get_ylim()[0]
+
+            def below_line(ticks):
+                return [t for t in ticks if bottom <= t <= lost_y]
+
+            ax.set_yticks(below_line(ax.get_yticks()))
+            if log:
+                ax.set_yticks(below_line(ax.get_yticks(minor=True)), minor=True)
+            ax.set_ylim(bottom, top)
+            ax.spines["left"].set_bounds(bottom, lost_y)
         ax.set_ylabel(ylabel)
         if note:
             ax.text(0.005, 0.97, note, transform=ax.transAxes, va="top", fontsize=7, color=INK)
