@@ -1,6 +1,6 @@
 ## What and why
 
-<!-- One or two sentences. Link the issue if there is one. -->
+<!-- Describe the problem and resulting change in one or two sentences. Link an issue if applicable. -->
 
 ## Review
 
@@ -10,5 +10,5 @@
 ## Checklist
 
 - [ ] I can explain every line in this change
-- [ ] Tests added or updated, or not needed (say why)
+- [ ] Validation described, including tests run or why tests are not needed
 - [ ] `src/homa_baseline/` untouched (once `baseline-v1` is tagged)
