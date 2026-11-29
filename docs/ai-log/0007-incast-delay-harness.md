@@ -1,18 +1,28 @@
 # 0007: Incast and delay experiments, harness fixes
 
 - **Date:** 2026-11-24
-- **Who:** Alireza
-- **Tool / model:** Claude Code (Opus 5.5)
+- **Student leading the interaction:** Alireza
+- **Tool / model:** Claude
 - **Stage:** debugging, docs
-- **Related commit / PR:** #6
 
-## Prompt
+## Student contribution
 
-> Incast experiments
+I requested the incast and delay investigations and reviewed the experiment configurations,
+measurement tools, explanations, and results. I understood how synchronized arrivals,
+queueing, retransmissions, and path delay affected the observed behavior. I evaluated the
+harness corrections, including drop accounting and code-version recording, and requested
+additional checks before relying on the comparisons.
 
-and
+## Reconstructed prompt summary
 
-> Delay experiments
+Reconstructed from the existing project records at the team's request. This is not a
+verbatim transcript, and the wording has not been verified against the original chat.
+
+Requested incast and delay experiments to investigate how the baseline and extensions behaved
+under realistic network conditions. AI assisted with experiment execution, burst-completion
+measurement, and analysis. The investigation exposed limitations in grant sizing and incast
+behavior, as well as incorrect drop accounting and incomplete code-version recording in the
+harness. Those measurement issues were corrected before drawing further conclusions.
 
 ## What the AI produced
 

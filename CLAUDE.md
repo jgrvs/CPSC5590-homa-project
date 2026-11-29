@@ -9,6 +9,10 @@ Read `README.md` and `CONTRIBUTING.md` first.
   Improvements go in `src/homa_lite/`.
 - The students must understand everything submitted. Prefer small, readable, standard-library
   Python over clever code, and explain networking decisions rather than just making them.
+- AI assistance continues beyond the baseline, including implementation, tests, experiments,
+  and documentation. Describe that assistance accurately and identify student direction and
+  decisions with evidence. Follow the terminology in `docs/ai-use.md`; do not infer manual
+  authorship from a contributor's name or describe an unperformed review as completed.
 
 ## Layout
 

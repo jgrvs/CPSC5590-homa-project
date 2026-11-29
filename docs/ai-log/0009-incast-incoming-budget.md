@@ -1,31 +1,32 @@
 # 0009: Incast fix: a limit on the receiver's incoming bytes
 
 - **Date:** 2026-11-27 to 2026-11-29
-- **Who:** Alireza
-- **Tool / model:** Claude Code (Opus 5.5)
-- **Stage:** debugging, baseline code, tests, docs
-- **Related commit / PR:** #11
+- **Student leading the interaction:** Alireza
+- **Tool / model:** Claude
+- **Stage:** debugging, extension code, tests, experiments, docs
 
-## Prompt
+## Student contribution
 
-The idea came from the AI's review of the project (entry 0007): incast drops were still open, and
-it suggested capping the total granted data across all messages. I chose this as my improvement
-and asked for a plan first:
+I used Claude as a development assistant and reviewed its proposed code, explanations,
+tests, and experimental results. I understood how the incoming budget interacts with SRPT,
+the starvation guard, unscheduled traffic, and the RTT-sized grant window. I evaluated the
+budget values and reduced-overcommitment alternative, requested additional measurement
+checks and comparisons outside incast, and selected the 40 KB default based on the results.
+Claude proposed and implemented the mechanisms and corrections, including the guard-budget
+interaction fix; I understood and evaluated those changes and their remaining costs.
 
-> put everything i need to do in an md file as in instruction and explanation for me
+## Reconstructed prompt summary
 
-Then, one step at a time:
+Reconstructed from the existing project records at the team's request. This is not a
+verbatim transcript, and the wording has not been verified against the original chat.
 
-> create the branch and start step 1
-
-> before going to step 2, is step 1 done perfectly or we need to do anything else? like fixing anything?
-
-> first double check everything about step 1
-
-> Yes, start them
-
-(steps 2 and 3, the setting and the cap), then the sweep ("Yes, run it"), the extra conditions
-("Yes, test both"), and making 40 KB the default.
+After AI suggested limiting aggregate outstanding data, Alireza selected incast drops for
+further investigation and requested a written plan. He asked to proceed step by step and
+requested repeated checks of the initial measurement before moving on. AI assisted with
+instrumentation, the incoming-budget implementation, tests, a sweep of budget values, and
+comparison with reduced overcommitment. Alireza requested tests outside incast before
+choosing the 40 KB default and the final rerun. The changes and remaining costs are recorded
+below; this summary does not claim independent student invention or manual authorship.
 
 ## What the AI produced
 

@@ -1,14 +1,28 @@
 # 0006: Grant window sized from the measured RTT
 
 - **Date:** 2026-11-24
-- **Who:** Alireza
-- **Tool / model:** Claude Code (Opus 5.5)
+- **Student leading the interaction:** Alireza
+- **Tool / model:** Claude
 - **Stage:** architecture, debugging
-- **Related commit / PR:** #6
 
-## Prompt
+## Student contribution
 
-> Fix the grant window
+I reviewed and understood the RTT measurement and adaptive grant-window implementation,
+including how the bandwidth-delay product relates to the receiver's link rate. I evaluated
+the throughput, packet-drop, and latency results across the tested delays and understood why
+incremental window top-ups were needed. I used Claude's explanations and results to assess
+the correction and its remaining limitations.
+
+## Reconstructed prompt summary
+
+Reconstructed from the existing project records at the team's request. This is not a
+verbatim transcript, and the wording has not been verified against the original chat.
+
+Requested help fixing the grant-window limitation observed on longer-RTT paths. AI assisted
+with RTT measurement, bandwidth-delay-product sizing, implementation, and tests. The first
+approach recovered throughput but caused excessive drops and small-message latency; the
+revision used incremental window top-ups. The record distinguishes measured results from
+an incorrect initial diagnosis and documents remaining drops.
 
 ## What the AI produced
 

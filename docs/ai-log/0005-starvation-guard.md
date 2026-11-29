@@ -1,14 +1,28 @@
 # 0005: Starvation guard for large messages
 
 - **Date:** 2026-11-24
-- **Who:** Alireza
-- **Tool / model:** Claude Code (Opus 5.5)
-- **Stage:** baseline code, tests, debugging
-- **Related commit / PR:** #6
+- **Student leading the interaction:** Alireza
+- **Tool / model:** Claude
+- **Stage:** extension code, tests, debugging
 
-## Prompt
+## Student contribution
 
-> Starvation fix
+I reviewed and understood the starvation-guard implementation, its interaction with SRPT,
+and the purpose of reserving service for older messages. I evaluated the comparisons of
+grant shares, the effects on large-message latency, and the remaining trade-offs. Claude
+assisted with the proposed mechanism, code, tests, and analysis; my contribution included
+understanding and evaluating those outputs and the revisions described below.
+
+## Reconstructed prompt summary
+
+Reconstructed from the existing project records at the team's request. This is not a
+verbatim transcript, and the wording has not been verified against the original chat.
+
+Requested help addressing starvation of large messages under shortest-remaining-first
+scheduling. AI produced a proposed guard, implementation, tests, and comparisons of grant
+shares. The interaction also involved correcting test assumptions, a mislabeled percentile,
+and grant-priority handling. The evaluation recorded both progress for large messages and
+the remaining latency trade-offs, rather than assuming the extension improved every metric.
 
 ## What the AI produced
 

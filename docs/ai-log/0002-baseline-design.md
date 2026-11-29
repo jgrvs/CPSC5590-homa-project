@@ -6,13 +6,16 @@
 - **Stage:** architecture
 - **Related commit / PR:** the PR that adds `src/homa_baseline/` and `docs/design.md`
 
-## Prompt
+## Reconstructed prompt summary
 
-> Now it's time to do the initial AI assisted implementation. Use our programming project
-> proposal here: [Mini-Homa Project Proposal.pdf]. Use the original code as a reference:
-> https://github.com/PlatformLab/Homa. Also refer to contextual resources:
-> https://lwn.net/Articles/1003059/, https://arxiv.org/pdf/2210.00714. Before implementing
-> propose a design to me with a diagram.
+Reconstructed from the existing project records at the team's request. This is not a
+verbatim transcript, and the wording has not been verified against the original chat.
+
+Asked AI to use the project proposal, the Homa reference implementation, and background
+sources to propose a design and diagram before implementation. The task was to establish the
+baseline architecture, protocol rules, priorities, and experiment setup. The recorded scope
+left PING/UNKNOWN recovery for later work beyond the baseline; AI produced the proposed design
+and checked DSCP and priority-queue assumptions.
 
 ## What the AI produced
 

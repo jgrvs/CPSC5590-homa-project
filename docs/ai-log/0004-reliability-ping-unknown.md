@@ -1,18 +1,28 @@
 # 0004: Reliability for homa_lite: PING / UNKNOWN
 
 - **Date:** 2026-11-24
-- **Who:** Alireza
-- **Tool / model:** Claude Code (Opus 5.5)
+- **Student leading the interaction:** Alireza
+- **Tool / model:** Claude
 - **Stage:** architecture, debugging, tests
-- **Related commit / PR:** #6
 
-## Prompt
+## Student contribution
 
-> Plan the reliability fix
+I used Claude as a development assistant and reviewed its proposed code, explanations,
+tests, and experimental results. I understood the PING/UNKNOWN recovery mechanism and the
+difference between an undelivered message and a delivered message whose DONE notification
+was lost. I evaluated the recovery results, timing costs, and stale-UNKNOWN correction, and
+requested further checks of the implementation.
 
-followed by
+## Reconstructed prompt summary
 
-> You write it
+Reconstructed from the existing project records at the team's request. This is not a
+verbatim transcript, and the wording has not been verified against the original chat.
+
+Requested a plan for improving baseline reliability and then asked AI to implement the
+extension. The investigation concerned sender-reported failures caused by lost completion
+notifications, fully lost messages, and messages waiting for grants. AI assisted with
+PING/UNKNOWN handling, tests, and subsequent revisions. The record below describes failed
+approaches, the stale-UNKNOWN issue, and delivery measurements against the baseline.
 
 ## What the AI produced
 
