@@ -146,14 +146,20 @@ timing differs between machines, so reruns give somewhat different percentiles (
 ## Improved version: homa_lite
 
 `src/homa_lite/` extends the frozen baseline by subclassing it (`Transport.sender_cls`,
-`receiver_cls`, `config_cls`), so the directory holds only the changes. Three changes, each
-documented with its measurements in [docs/design.md](docs/design.md):
+`receiver_cls`, `config_cls`), so the directory holds only the changes. Four changes, the first
+three documented with their measurements in [docs/design.md](docs/design.md) and the fourth in
+[docs/fast-resend/tables.md](docs/fast-resend/tables.md):
 
 | Change | Problem in the baseline | What homa_lite does |
 | --- | --- | --- |
 | Reliability: `PING` / `UNKNOWN` | A lost `DONE`, a fully lost message, or a message waiting its SRPT turn all ended as a sender failure after 5 s | After 300 ms of silence the sender sends `PING`; the receiver answers `DONE`, `UNKNOWN` (sender resends the unscheduled part) or a keepalive `GRANT` |
 | Starvation guard | Pure SRPT can keep the largest message waiting behind an endless supply of shorter ones | 10% of granted bytes go to the oldest message SRPT is not serving (`fifo_grant_fraction`) |
 | Grant window from the measured RTT | A fixed 20 KB window per message cannot fill the link on a long path (3–4 Mbit/s of 10 at 100 ms RTT) | The receiver measures the RTT per sender and gives the top SRPT message one bandwidth-delay product (`adaptive_window`, `link_mbps`) |
+| Fast loss recovery | The receiver asks for missing data only after the whole message has been silent for 200 ms | The receiver also requests a gap that is 200 ms old (4 RTTs on a long path) even while other data keeps arriving (`gap_timer`), and sooner once 3 packets have arrived past it and it has lasted 2 RTTs (`fast_resend`) |
+
+Optionally, `run_experiment.py --auto-cutoffs` computes the unscheduled priority cutoffs from the
+workload instead of using the fixed ones (results in
+[docs/computed-cutoffs/tables.md](docs/computed-cutoffs/tables.md)).
 
 Run it like the baseline (`run_experiment.py` passes `--bw` to homa_lite as `link_mbps`):
 
@@ -174,8 +180,9 @@ small-message latency around it, and switch drops.
 
 All four transports (TCP stream, TCP per message, the baseline, `homa_lite`) in six conditions
 (no loss, 1% and 3% loss, 8-sender incast, 100 ms RTT, 100 ms RTT with 1% loss), three seeds each:
-72 runs from one commit. To reproduce (about 45 minutes; finished runs are skipped, and a second
-batch on the same directory is refused):
+72 runs. The `homa_lite` runs are from `a8bd85b`, with fast loss recovery; the TCP and baseline
+runs are from `4b559dc`, and nothing they use has changed since. To reproduce (about 45 minutes;
+finished runs are skipped, and a second batch on the same directory is refused):
 
 ```bash
 bash experiments/run_final.sh results/final
@@ -193,14 +200,17 @@ Headline results (medians over 3 seeds):
 
 - Delivery: `homa_lite` delivered every message in all 18 of its runs. The baseline lost
   1.0–2.4% under loss and at 100 ms RTT.
-- Small messages (≤ 1.4 KB) P99 without loss: 6.3 ms for `homa_lite` and 9.0 ms for the
-  baseline, against 1.2–1.4 s for TCP. Under 3% loss: 309 ms (the 300 ms `PING` timer), against
-  1.3–1.9 s for TCP; the baseline's P99 falls on a lost message.
+- Small messages (≤ 1.4 KB) P99 without loss: 11 ms for `homa_lite` and 9.0 ms for the
+  baseline, against 1.2–1.4 s for TCP. Under 3% loss: 308 ms (the 300 ms `PING` timer, which
+  recovers a fully lost single-packet message), against 1.3–1.9 s for TCP; the baseline's P99
+  falls on a lost message.
 - 100 ms RTT: `homa_lite` reaches 6.8 Mbit/s (TCP 6.8–6.9, baseline 3.25) with the lowest
-  large-message P99 of the four (4.7 s), at the cost of about 2,000 switch drops per run.
+  large-message P99 of the four (4.2 s), at the cost of about 1,400 switch drops per run.
+- Fast loss recovery raised `homa_lite`'s large-message goodput under loss: 3.35 → 4.26 Mbit/s at
+  1% loss and 1.95 → 3.13 Mbit/s at 3%.
 - Still open: on the short path large messages finish later than with TCP (2.6 s against
   1.9–2.1 s P99 without loss; SRPT's trade-off), and incast still overflows the lowest priority
-  queue (62–1,253 drops per run, recovered by `RESEND`).
+  queue (76–1,171 drops per run at priority 0, recovered by `RESEND`).
 
 ## Working in the container
 
