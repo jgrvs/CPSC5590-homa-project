@@ -254,7 +254,7 @@ class Receiver(base.Receiver):
     def _request_gap(self, msg: InMessage, start: int, end: int, now: float) -> bool:
         resent = self.gap_resent.setdefault(msg.key, {})
         last = resent.get(start)
-        if last is not None and now - last < self.config.resend_interval:
+        if last is not None and now - last < self._gap_interval(msg.src):
             return False
         self.emit(
             msg.src,
@@ -281,7 +281,6 @@ class Receiver(base.Receiver):
                     resent[start] = now
         if not self.config.gap_timer:
             return dropped
-        interval = self.config.resend_interval
         for key, seen in list(self.gap_seen.items()):
             if key in baseline_due:
                 continue
@@ -289,6 +288,7 @@ class Receiver(base.Receiver):
             if msg is None:
                 self._forget_gaps(key)
                 continue
+            interval = self._gap_interval(msg.src)  # per sender: messages differ in RTT
             for start, end in self.gap_ends[key].items():
                 if now - seen[start] >= interval:
                     if self._request_gap(msg, start, end, now):
@@ -299,9 +299,9 @@ class Receiver(base.Receiver):
         d = super().next_deadline()
         if not self.config.gap_timer:
             return d
-        interval = self.config.resend_interval
         due = []
         for key, seen in self.gap_seen.items():
+            interval = self._gap_interval(key[0])  # key is (src, msg_id), so key[0] is the sender
             resent = self.gap_resent.get(key, {})
             for start, first in seen.items():
                 t = first + interval
@@ -311,3 +311,10 @@ class Receiver(base.Receiver):
         if d is not None:
             due.append(d)
         return min(due) if due else None
+
+    def _gap_interval(self, src: Addr) -> float:
+        """How long a gap must persist before tier 1 may request it"""
+        rtt = self.min_rtt.get(src)
+        if rtt is None:
+            return self.config.resend_interval
+        return max(self.config.resend_interval, self.config.gap_timer_rtt_mult * rtt)

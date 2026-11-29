@@ -118,3 +118,24 @@ def test_counters_exported_to_transport_stats():
     assert t.stats["rx_gap_timer_resends"] == 2
     assert t.stats["rx_fast_resends"] == 3
     assert t.stats["rx_duplicate_bytes"] == P
+
+def test_tier1_waits_longer_on_a_long_rtt():
+    # Measured RTT 100 ms -> interval = max(200 ms, 4 * 100 ms) = 400 ms.
+    h = Harness(TIER1, rtt=0.100)
+    h.feed([0])
+    gap_opened = h.clock()
+    h.feed(range(2, 80))  # 78 * 5 ms = 390 ms
+    assert h.resends(P) == []
+    h.feed(range(80, 84))
+    times = h.resends(P)
+    assert len(times) == 1 and times[0] - gap_opened >= 0.400 - 1e-9
+
+
+def test_tier1_unchanged_on_a_short_rtt():
+    # Measured RTT 4 ms -> 4 * 4 ms < 200 ms, so the floor applies: same as before.
+    h = Harness(TIER1, rtt=0.004)
+    h.feed([0])
+    gap_opened = h.clock()
+    h.feed(range(2, 82))
+    times = h.resends(P)
+    assert times and INTERVAL <= times[0] - gap_opened <= INTERVAL + 0.005 + 1e-9

@@ -49,3 +49,6 @@ class HomaConfig(base.HomaConfig):
     fast_resend: bool = True
     fast_resend_packets: int = 3
     fast_resend_min_hold: float = 0.010
+
+    # Tier 1's wait, and the minimum spacing between RESENDs for the same gap.
+    gap_timer_rtt_mult: float = 4.0
