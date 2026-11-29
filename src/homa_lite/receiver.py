@@ -44,6 +44,7 @@ class Receiver(base.Receiver):
         self.peak_incoming = 0
         self.peak_incoming_unserved = 0
         self.incoming_trace: list[tuple[float, int, int]] = []
+        self.top_keys: set[Key] = set()  # the messages SRPT chose in its last grant pass
 
     def on_packet(self, src: Addr, pkt: Packet) -> InMessage | None:
         if isinstance(pkt, PingPacket):
@@ -115,6 +116,7 @@ class Receiver(base.Receiver):
         cfg = self.config
         now = self.clock()
         unused = max(0, (cfg.max_scheduled_priority + 1) - len(candidates))
+        self.top_keys = {m.key for m in candidates[: cfg.overcommit]}
         for slot, msg in enumerate(candidates[: cfg.overcommit]):
             msg.priority = max(0, cfg.max_scheduled_priority - slot - unused)
             window = self._window(slot, msg)
@@ -155,15 +157,15 @@ class Receiver(base.Receiver):
 
     def incoming_bytes(self) -> tuple[int, int]:
         """(total, outside): bytes granted or sent unscheduled but not yet received, over all
-        active messages, and the part of them held by messages outside SRPT's top `overcommit`."""
-        served = {m.key for m in self._candidates()[: self.config.overcommit]}
+        active messages, and the part of them held by messages outside the top `overcommit`
+        SRPT chose in its last grant pass (top_keys; reused so this costs no extra sort)."""
         total = outside = 0
         for m in self.active.values():
             # A sender sends whole packets, so a message can receive up to one packet more than
             # it was granted; that is nothing still in flight, not a negative amount.
             pending = max(0, m.granted - m.received)
             total += pending
-            if m.key not in served:
+            if m.key not in self.top_keys:
                 outside += pending
         return total, outside
 

@@ -54,8 +54,7 @@ def test_outside_counts_messages_pushed_out_of_the_top_slots():
         w.send(s, payload(100_000, seed=10 + i))
     w.step()
     rx = w.receiver
-    top = {m.key for m in rx._candidates()[: CFG.overcommit]}
-    assert s1_key not in top
+    assert s1_key not in rx.top_keys  # SRPT's last pass chose the four shorter messages
     total, outside = rx.incoming_bytes()
     assert outside == pending(w)[s1_key]
     assert rx.active[s1_key].granted >= granted_before
