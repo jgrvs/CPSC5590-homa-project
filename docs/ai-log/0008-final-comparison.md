@@ -1,33 +1,34 @@
 # 0008: Final comparison: lost messages in P99, 72 runs
 
-- **Student leading the interaction:** Alireza
+- **Who:** Alireza
 - **Tool / model:** Claude
-- **Stage:** tests, debugging, docs
+- **Stage:** experiments, analysis, tests, debugging, docs
+- **Related commit / PR:** #7
 
 ## Our part
 
-- Josiah pointed out that P99 ignored lost messages; we agreed I would count them as timeouts in
-  the final comparison.
-- I approved running every transport in every condition with three seeds, so no result rests on
-  a single run.
-- I asked for the figures to be redrawn until they were clean, and for every number in the
-  write-up to be checked before merging.
+- **Count undelivered messages in P99.** Josiah pointed out that P99 ignored lost messages; we
+  agreed I would change it. A transport should not look faster by losing its slowest messages:
+  at 3% loss the baseline's small-message P99 was 11 ms while some of its small messages never
+  arrived.
+- **Keep the old P99 next to the new one.** Showing both makes the difference visible instead of
+  silently changing the numbers.
+- **Use three seeds and report the median and range.** netem's loss is random and TCP's
+  percentiles vary widely between runs, so a single run per condition could mislead.
+- **Discard the results of the overlapping batches and rerun everything.** Two batches had
+  written into the same folders, so none of those results could be trusted.
 
-## Student contribution
+## Prompts
 
-I reviewed and understood the evaluation code and why computing P99 only over delivered
-messages could hide failures. I evaluated the updated metric, generated tables, figures,
-and comparisons across conditions and seeds. I requested checks of the results and
-understood the TCP measurement and overlapping-batch issues. Claude assisted with the
-implementation and analysis; I evaluated the corrected comparison and its limitations.
-
-## Prompt summary
-
-Requested that the evaluation include undelivered messages in P99 and compare all transports
-across the final condition and seed matrix. Josiah had identified the delivered-only P99
-problem. AI assisted with the metric change, experiment scripts, analysis, tables, and
-figures. TCP framing errors and overlapping experiment batches were investigated and
-corrected; affected results were discarded and the comparison rerun.
+1. Our P99 counts only delivered messages, so a transport that loses messages looks better than
+   it is. In `experiments/analyze.py`, add a second P99 per message-size bin that counts every
+   sent message: compare the sender logs with the receiver log, treat each undelivered message
+   as infinitely late, and show "lost" when the 99th percentile falls on one. Keep the old P99
+   next to it, and add a test where 1 of 100 messages is lost.
+2. Run every transport in every condition with three seeds, and report the median and range, so
+   no result rests on a single run.
+3. Before merging, check every change and every number in the pull request. Fix anything wrong,
+   then ask me before merging.
 
 ## What the AI produced
 
@@ -51,13 +52,14 @@ corrected; affected results were discarded and the comparison rerun.
    corrupted the result files, and left only 17 of 72 runs finished.
 3. **The first figures were hard to read**: overlapping labels, a legend over the bars, whiskers
    off the plot, and a 0 to 100% axis that hid 1 to 3% losses.
-4. **The write-up had small errors**, found in the check I asked for before merging: one drop
-   count mixed two numbers, and one throughput was rounded differently from its table.
+4. **The write-up had small errors**, found in a check before merging: one drop count mixed two
+   numbers, and one throughput was rounded differently from its table.
 
 ## What we changed
 
 - The TCP receiver keeps a partial message and keeps waiting; four tests cover it. After the fix
   TCP per message delivered every message in all 18 runs.
 - All mixed results were discarded, `run_final.sh` refuses to start a second batch, and all 72
-  runs were redone from one commit.
+  runs were redone from one commit. The homa_lite runs were rerun later with the incoming budget
+  (entry 0009).
 - The figures were redrawn and the write-up corrected before merging.
