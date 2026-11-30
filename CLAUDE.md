@@ -12,8 +12,10 @@ Read `README.md` and `CONTRIBUTING.md` first.
 
 ## Layout
 
-- `src/homa_baseline/`: the protocol (`protocol.py` wire format, `sender.py`, `receiver.py`,
-  `transport.py` socket + event loop, `config.py`). Spec in `docs/design.md`.
+- `src/homa_lite/`: the improved protocol, which subclasses the baseline and holds only the
+  changes.
+- `src/homa_baseline/`: the frozen baseline protocol (`protocol.py` wire format, `sender.py`,
+  `receiver.py`, `transport.py` socket + event loop, `config.py`). Spec in `docs/design.md`.
 - `experiments/`: Mininet harness. `run_experiment.py` is the entry point; `analyze.py`
   summarizes `results/` directories.
 - `tests/`: pytest; `fakes.py` has the fake clock and fake network the protocol tests use.
