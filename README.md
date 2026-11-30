@@ -137,7 +137,8 @@ Default workload, 4 senders, 20 s, bottleneck 10 Mbit/s with 1 ms per link. One-
 | TCP, 1% loss | 823 / 823 | 114 / 5188 | 4646 | 5647 | 7.72 Mbit/s |
 | Mini-Homa, no switch priorities | 821 / 823 | 18.3 / 63.1 | 98 | 3944 | 7.07 Mbit/s |
 
-![Baseline vs TCP](docs/figures/baseline-vs-tcp.png)
+P99 in this table counts delivered messages only; the
+[final comparison](#final-comparison) counts lost messages as timeouts.
 
 What the numbers say:
 
