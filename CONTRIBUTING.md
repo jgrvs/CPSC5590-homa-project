@@ -32,7 +32,8 @@ runnable side by side.
    git tag baseline-v1 && git push origin baseline-v1
    ```
 2. After the tag, `src/homa_baseline/` is frozen. Do not fix bugs there; the bugs are the data.
-3. Copy it to `src/homa_lite/` and do all further work there.
+3. Do all further work in `src/homa_lite/`, which subclasses the baseline and holds only the
+   changes.
 4. Experiments take the implementation as a parameter so the same workload runs against
    `homa_baseline`, `homa_lite`, and TCP.
 
@@ -48,5 +49,6 @@ by evidence.
 
 - Scripts in `experiments/` write to `results/` (git-ignored). Commit the script and its
   parameters, not the raw output.
-- Figures and tables that go into the report are copied to `docs/report/` and committed.
+- Commit result figures to `docs/figures/` and result tables to their experiment's folder under
+  `docs/` (for example, `docs/final-comparison/`). The report itself is submitted separately.
 - Record the topology parameters and the commit hash with every result.
