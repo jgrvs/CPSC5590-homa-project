@@ -13,6 +13,12 @@ Changes from the baseline:
 - Grant window from the measured RTT: the receiver measures the RTT to each sender and gives the
   top SRPT message one bandwidth-delay product of grants, so long paths can fill the link. See
   docs/design.md, "homa_lite: grant window from the measured RTT".
+- Fast loss recovery: the receiver also requests a gap once it is resend_interval old (4 RTTs on
+  a long path) while other data keeps arriving (gap_timer), and sooner once 3 packets have
+  arrived past it and it has lasted 2 RTTs (fast_resend). See docs/fast-resend/tables.md.
+- Incoming budget: the receiver keeps at most max_incoming (40 KB) granted but not yet received
+  over all messages, granted in SRPT order and never below the top message's window plus
+  rtt_bytes. See docs/design.md, "homa_lite: incoming budget".
 """
 
 from .config import HomaConfig

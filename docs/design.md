@@ -254,7 +254,7 @@ The receiver answers a `PING` from its state for that message:
 | None | `UNKNOWN` | resends the message's unscheduled part; fixes the fully lost message |
 | In progress | `GRANT` repeating the current offset | only resets the sender's timeout; a message waiting its SRPT turn no longer fails |
 
-Code structure (all three `homa_lite` changes): `src/homa_lite/` subclasses the baseline and
+Code structure (the first three `homa_lite` changes): `src/homa_lite/` subclasses the baseline and
 holds only the changes. `protocol.py` adds the two packet types around the baseline's
 encode/decode; `HomaConfig` adds the new parameters; `Sender` adds the PING timer and the
 reaction to `UNKNOWN`; `Receiver` adds `_on_ping`, the longer tombstone, the starvation guard
@@ -639,7 +639,7 @@ and the computed cutoffs of `--auto-cutoffs`), seeds 1 to 3, two runs each, 42 r
 
 - 40 KB cut priority-0 drops in every seed (medians of two runs: seed 1 about 1,420 to 710, seed 2
   165 to 53, seed 3 98 to 20), made bursts about 11% faster and halved the small-message P99. The
-  one cost was throughput in the heaviest seed (8.28 to 7.83 Mbit/s).
+  one cost was throughput in the heaviest seed (8.28 to 7.82 Mbit/s).
 - Larger limits help less, and 80 KB or more changes almost nothing: the total rarely reaches
   them. The peak incoming stays above the limit because the unscheduled bytes of eight messages
   starting at once cannot be held back.
@@ -695,8 +695,9 @@ cutoffs (#8) are off, as by default; their own comparison is in
 
 Code versions: the TCP and baseline runs are from `4b559dc`, the `homa_lite` runs from
 `abab5b8`, rerun after the incoming budget was made the default. Between the two commits nothing
-the TCP and baseline runs use changed (`src/homa_baseline/`, `tcp_app.py`, the topology, the
-switch queues and the workload are identical), so those 54 runs stand. `final_report.py` warns
+that affects the TCP and baseline runs changed (`src/homa_baseline/`, `tcp_app.py`, the topology,
+the switch queues and the workload are identical; `homa_app.py` and `run_experiment.py` only
+gained `homa_lite` and opt-in additions), so those 54 runs stand. `final_report.py` warns
 about the two commits for this reason. To reproduce:
 
 ```bash
