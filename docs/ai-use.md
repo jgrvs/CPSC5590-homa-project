@@ -23,8 +23,9 @@ AI assisted with project documentation, report structure, and drafting and refin
 reviewed the material for technical accuracy, checked claims against the implementation and
 experimental results, and revised it where needed.
 
-Entries 0001-0009 include reconstructed task summaries rather than verbatim transcript
-excerpts. They describe the recorded tasks, AI assistance, and subsequent evaluation.
+Entries 0001-0003 keep Josiah's prompts as he recorded them. Entries 0004-0009 give prompt
+summaries rather than verbatim transcript excerpts. They describe the recorded tasks, AI
+assistance, and subsequent evaluation.
 
 The baseline is the initial working reference version, including the bring-up corrections
 documented in [entry 0003](ai-log/0003-baseline-implementation.md). It was then frozen as

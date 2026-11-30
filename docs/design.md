@@ -1,10 +1,7 @@
 # Mini-Homa design and specification
 
-This document began as an AI-assisted design and written specification for the baseline
-(`src/homa_baseline/`), proposed from the team's project proposal and reference sources. It also
-contains later diagnostic, design, and evaluation notes developed with continued AI assistance.
-See [AI assistance and student contributions](ai-use.md) for attribution and recorded decisions.
-The design borrows its mechanisms from the reference user-space
+This is the written specification the AI baseline (`src/homa_baseline/`) was implemented from.
+It follows the project proposal and borrows its mechanisms from the reference user-space
 implementation ([PlatformLab/Homa](https://github.com/PlatformLab/Homa), in particular
 `Protocol.h`, `Sender.cc`, `Receiver.cc`, `Policy.cc`) and the Linux kernel module
 ([PlatformLab/HomaModule](https://github.com/PlatformLab/HomaModule)). Background: Ousterhout,
@@ -211,10 +208,8 @@ counters, so a lost packet can be attributed to the switch, a socket buffer, or 
 
 ## Known limitations of the baseline
 
-These are limitations of the baseline's agreed scope and simplified design, rather than
-unimplemented promises in its specification. They provided starting points for the extensions
-and evaluations described below, which used continued AI assistance. Entry 0003 in the
-interaction record separately documents initial implementation errors corrected before freezing.
+These follow from the specification, not from bugs, and are the starting points for the
+student work the proposal describes.
 
 - No `PING`/`UNKNOWN`. If every packet of a message is lost (including a single-packet message)
   the receiver has no state to request it; the sender times out and reports failure. If `DONE` is

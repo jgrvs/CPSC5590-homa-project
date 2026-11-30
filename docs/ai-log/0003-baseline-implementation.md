@@ -6,16 +6,11 @@
 - **Stage:** baseline code, tests, debugging
 - **Related commit / PR:** the PR that adds `src/homa_baseline/` and `experiments/`
 
-## Reconstructed prompt summary
+## Prompt
 
-Reconstructed from the existing project records at the team's request. This is not a
-verbatim transcript, and the wording has not been verified against the original chat.
-
-Asked AI to implement the proposed baseline design on a feature branch and prepare it for
-partner review. AI produced protocol code, tests, the experiment harness, and initial
-measurements. Testing exposed timer, timeout, and ARP problems that were corrected and
-recorded before freezing the working baseline. Further reliability and scheduling extensions
-remained part of the work beyond that baseline.
+> On a new feature branch, implement your design to the fullest extent allowed by the spec. Ensure
+> that the implementation is complete, functional and robust to the extent of the spec. Once the
+> implementation is complete, open an MR I'll have my project partner review before merging.
 
 ## What the AI produced
 

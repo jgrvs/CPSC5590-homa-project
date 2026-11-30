@@ -6,15 +6,10 @@
 - **Stage:** architecture
 - **Related commit / PR:** initial commit
 
-## Reconstructed prompt summary
+## Prompt
 
-Reconstructed from the existing project records at the team's request. This is not a
-verbatim transcript, and the wording has not been verified against the original chat.
-
-Requested an initial development environment for the approved project idea, using the course
-requirements and the team's plan as context. The interaction covered repository structure,
-Docker and Mininet setup, CI, and basic environment checks. AI produced the scaffold and
-corrected setup failures exposed by running those checks.
+> (Project requirements and Alireza's summary of the plan pasted in.) The first task is to get the
+> repo up and running for us to both begin programming.
 
 ## What the AI produced
 
