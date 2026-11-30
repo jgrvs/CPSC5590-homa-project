@@ -151,10 +151,10 @@ What the numbers say:
 - Large messages: the baseline is worse than TCP at the tail (8 s vs 5.5 s). Strict SRPT starves
   the largest message, the lowest-priority band overflows (hundreds of drops per run), and loss
   recovery waits for a 200 ms timer. These are the baseline's known limitations.
-- Under 1% loss the baseline fails about 2% of messages outright (20 of 823): a lost single-packet
-  message or a lost `DONE` cannot be recovered without `PING`, and a sender gives up on a message
-  that the receiver has not granted for 5 s. TCP retransmits everything but its latency stays in
-  the seconds.
+- Under 1% loss the baseline delivers 815 of 823 messages, and its senders report 20 as failed.
+  12 of those 20 were delivered but their `DONE` was lost; the other 8 were single-packet
+  messages lost entirely, or a message the receiver had not granted for 5 s. None of these can be
+  recovered without `PING`. TCP retransmits everything but its latency stays in the seconds.
 
 These numbers come from one run per row. The loss netem applies is random and not seeded, and
 timing differs between machines, so reruns give somewhat different percentiles (see
