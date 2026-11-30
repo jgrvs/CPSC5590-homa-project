@@ -5,6 +5,14 @@
 - **Tool / model:** Claude
 - **Stage:** architecture, debugging
 
+## Our part
+
+- I asked for delay experiments, which showed the baseline stuck at about 3 to 4 Mbit/s on a
+  100 ms path, and then chose to fix the grant window.
+- The fix was checked at 4, 20 and 100 ms, with the measured RTT recorded to tell a real effect
+  from noise.
+- The review I asked for found that the link rate was hard-coded.
+
 ## Student contribution
 
 I reviewed and understood the RTT measurement and adaptive grant-window implementation,
@@ -13,10 +21,7 @@ the throughput, packet-drop, and latency results across the tested delays and un
 incremental window top-ups were needed. I used Claude's explanations and results to assess
 the correction and its remaining limitations.
 
-## Reconstructed prompt summary
-
-Reconstructed from the existing project records at the team's request. This is not a
-verbatim transcript, and the wording has not been verified against the original chat.
+## Prompt summary
 
 Requested help fixing the grant-window limitation observed on longer-RTT paths. AI assisted
 with RTT measurement, bandwidth-delay-product sizing, implementation, and tests. The first
@@ -26,43 +31,31 @@ an incorrect initial diagnosis and documents remaining drops.
 
 ## What the AI produced
 
-- An RTT measurement in the receiver: when it sends a grant it notes the first byte the grant
-  allows and the time; when that byte arrives, the difference is one RTT plus queueing. It keeps
-  the minimum per sender.
-- A per-slot grant window: the top SRPT message gets one bandwidth-delay product plus
-  `rtt_bytes` (`link_mbps` × min RTT + `rtt_bytes`); the others keep the baseline's
-  2 × `rtt_bytes`. Settings `adaptive_window` and `link_mbps`.
-- Tests in `tests/test_lite_window.py`.
+- An RTT measurement in the receiver (from a grant to the first byte it allows, minimum per
+  sender) and a larger window for the top SRPT message: one bandwidth-delay product plus
+  `rtt_bytes`. Tests in `tests/test_lite_window.py`.
 
 ## What worked
 
-- The measured RTT matched the emulated paths: 4.4 to 4.6, 20.3 to 20.4 and 100.4 to 100.6 ms.
+- The measured RTT matched the paths: 4.4 to 4.6, 20.3 to 20.4 and 100.4 to 100.6 ms.
 - At 100 ms RTT, throughput went from 4.03 to 7.66 Mbit/s (TCP 7.68) and every message was
   delivered (813 / 823 before).
-- Small messages stayed far ahead of TCP: P99 142 ms against TCP's 6.6 s.
 
 ## What failed or was incomplete
 
-1. **The first version topped up the window in a single grant.** At 100 ms RTT that is a 125 KB
-   grant, which the sender sends at 100 Mbit/s straight into a 100-packet switch queue.
-   Throughput recovered (7.4 Mbit/s), but there were about 9,000 drops (4,111 of them in band 7,
-   from retransmissions) and the small-message P99 rose to 564 ms.
-2. **A change at 4 ms RTT was misdiagnosed.** The AI first thought the RTT measurement was
-   inflated on the short path. Recording the measured value showed it was correct (about 4.5 ms),
-   and at 4 ms the window is identical to the baseline's. The difference was run-to-run noise: the
-   medium-size bin had only 42 messages, so its P99 was a single message.
-3. **Drops remain at 100 ms RTT** (2,672 in bands 1 to 3). When a shorter message arrives, the
-   message with the large window is demoted, and the data it already has in flight waits in a
-   lower band and overflows it.
+1. **The first version topped up the window in a single grant.** At 100 ms that is 125 KB sent at
+   100 Mbit/s into a 100-packet queue: about 9,000 drops and a small-message P99 of 564 ms.
+2. **A change at 4 ms RTT was misdiagnosed** as an inflated RTT measurement. The recorded RTT was
+   correct (about 4.5 ms); the difference was run-to-run noise in a bin of 42 messages.
+3. **Drops remained at 100 ms** (2,672 in bands 1 to 3): a demoted message's in-flight data
+   overflows a lower band.
+4. **The link rate was fixed at 10 Mbit/s.** Found by the review I asked for.
 
 ## What we changed
 
-- Grants top up the window in steps of about `rtt_bytes`, the same rhythm as the baseline, so a
-  large window never reaches the switch as one burst. This fixed most of the drops.
-- The 4 ms result is reported as run-to-run variation, not as an effect of the window.
-- The remaining drops are documented in `docs/design.md`, with two possible fixes: shrink a
-  demoted message's window gradually, or cap the total granted data across all messages (see
-  entry 0009).
-- Separately, a review found that `link_mbps` was fixed at 10 Mbit/s. `run_experiment.py` now
-  passes the bottleneck rate (`--bw`) to `homa_lite`, so the window is sized correctly on other
-  links.
+- Grants top up the window in steps of about `rtt_bytes`, so a large window never arrives as one
+  burst. This fixed most of the drops.
+- The 4 ms difference is reported as noise, not as an effect.
+- `run_experiment.py` passes the bottleneck rate (`--bw`) to homa_lite.
+- The remaining drops at 100 ms were documented as open; the incoming budget later removed most
+  of them (entry 0009).

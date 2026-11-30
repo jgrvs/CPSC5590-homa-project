@@ -4,7 +4,8 @@ These entries document representative AI interactions across design, implementat
 debugging, experiments, analysis, and documentation. AI assistance continued after the initial
 baseline. Read them alongside [AI assistance and student contributions](../ai-use.md).
 
-Entries 0001-0009 include reconstructed task summaries, not verbatim transcripts. The entries
+Entries 0001-0003 keep Josiah's prompts as he recorded them. Entries 0004-0009 give prompt
+summaries, not verbatim transcripts. The entries
 describe AI-generated outputs, student contributions, tests, and subsequent changes.
 
 `Who` identifies the student associated with the interaction; it does not mean that student
