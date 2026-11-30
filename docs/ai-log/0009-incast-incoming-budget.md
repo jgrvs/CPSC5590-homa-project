@@ -1,40 +1,38 @@
 # 0009: Incast fix: a limit on the receiver's incoming bytes
 
-- **Student leading the interaction:** Alireza
+- **Who:** Alireza
 - **Tool / model:** Claude
 - **Stage:** debugging, extension code, tests, experiments, docs
+- **Related commit / PR:** #11
 
 ## Our part
 
-- I chose the incast drops as my improvement. The idea of capping the total granted data came up
-  in the review (entry 0007); I asked for a full written plan and went through it step by step.
-- Following the plan, the cause was measured before any change to the protocol.
-- Before moving on, I asked whether step 1 was really complete, and then for a double check of
-  it. Those checks found that the measurement slowed the receiver, that it counted the wrong
-  messages as demoted, and that its final peak could be stale.
-- When the simplest alternative (granting two messages at a time) won the incast sweep, I
-  approved testing the cap and that alternative in three more conditions before choosing.
-- I decided to make 40 KB the default, and approved rerunning the final comparison with it.
+- **Take the incast drops as my improvement.** Incast was the one area of our proposal that was
+  measured but not improved. The drops were all at priority 0, and the earlier explanation (four
+  windows of 20 KB, 80 KB in total) could not fill a 140 KB queue, so the real cause was unknown.
+- **Measure the cause before changing the protocol.** A fix for the wrong cause would not hold.
+  The measurement showed that the receiver limited each message but not the total: messages
+  SRPT had pushed out of its top four still held 50 to 90 KB, and duplicate resends added more.
+- **Limit the total incoming bytes, in SRPT order.** Capping the total attacks the measured cause
+  directly. Granting in SRPT order keeps the shortest message first, and the limit never drops
+  below the top message's window plus `rtt_bytes`, so a long path can still be filled.
+- **Test the cap and overcommit 2 in other conditions before choosing.** Overcommit 2 won the
+  incast sweep, but a change that only helps one case can hurt others. At 100 ms RTT overcommit 2
+  made things worse (1,944 drops), while the cap cut drops to 11 at the same throughput.
+- **Make 40 KB the default.** It was the best limit under incast (median priority-0 drops 165 to
+  52) and changed nothing important without loss. The final comparison was then rerun with it.
 
-## Student contribution
+## Prompts
 
-I used Claude as a development assistant and reviewed its proposed code, explanations,
-tests, and experimental results. I understood how the incoming budget interacts with SRPT,
-the starvation guard, unscheduled traffic, and the RTT-sized grant window. I evaluated the
-budget values and reduced-overcommitment alternative, requested additional measurement
-checks and comparisons outside incast, and selected the 40 KB default based on the results.
-Claude proposed and implemented the mechanisms and corrections, including the guard-budget
-interaction fix; I understood and evaluated those changes and their remaining costs.
-
-## Prompt summary
-
-After AI suggested limiting aggregate outstanding data, Alireza selected incast drops for
-further investigation and requested a written plan. He asked to proceed step by step and
-requested repeated checks of the initial measurement before moving on. AI assisted with
-instrumentation, the incoming-budget implementation, tests, a sweep of budget values, and
-comparison with reduced overcommitment. Alireza requested tests outside incast before
-choosing the 40 KB default and the final rerun. The changes and remaining costs are recorded
-below; this summary does not claim independent student invention or manual authorship.
+1. Before changing the protocol, measure the cause: record the receiver's incoming bytes
+   (granted but not yet received) over time during incast, including how much is held by
+   messages SRPT has pushed out of its top four, and plot it against the 140 KB queue size.
+2. Add a limit on the total incoming bytes: grant in SRPT order until the budget is used, and
+   never go below the top message's window plus `rtt_bytes`. Sweep 40, 60, 80 and 120 KB under
+   incast, with overcommit 2 as an alternative, three seeds and two runs each.
+3. Test both the 40 KB budget and overcommit 2 in the other conditions before we choose: no loss,
+   1% loss, and a 100 ms round-trip time, with three seeds each.
+4. Make 40 KB the default if the results support it, then move on to Step 6.
 
 ## What the AI produced
 
@@ -56,12 +54,12 @@ below; this summary does not claim independent student invention or manual autho
 
 1. **The earlier diagnosis (entry 0007) did not add up**: 80 KB is less than one 140 KB queue.
 2. **The first measurement went below zero**, because a sender sends whole packets.
-3. **The measurement slowed the receiver** (4.1 of 11.7 µs per grant pass). Found by the check I
-   asked for; reduced to 1.3 µs, and repeat runs with and without it overlapped.
+3. **The measurement slowed the receiver** (4.1 of 11.7 µs per grant pass). Found in a check of
+   Step 1; reduced to 1.3 µs, and repeat runs with and without it overlapped.
 4. **The "demoted" number counted too much** (finishing and new messages too): the reported 75 to
-   89 KB became 50 to 90 KB once corrected. Found by the double check I asked for.
+   89 KB became 50 to 90 KB once corrected. Found in the same check.
 5. **One test could pass without checking anything, and another assumed the wrong window size.**
-   Also found in that double check.
+   Also found in that check.
 6. **The first cap turned off the starvation guard** (0 bytes granted, against 280 KB without the
    cap). A test caught it.
 7. **The simplest alternative won the first sweep.** Overcommit 2 removed the priority-0 drops
@@ -72,12 +70,10 @@ below; this summary does not claim independent student invention or manual autho
 
 ## What we changed
 
-- We measured before changing the protocol, and fixed the measurement until it was cheap and
-  counted the right messages.
+- The measurement was fixed until it was cheap and counted the right messages.
 - Every comparison uses three seeds, and two runs each under incast, because drops for the same
   seed varied a lot (38 and 149 in one setting).
 - The cap keeps room for the starvation guard, and is never below the top message's window plus
   `rtt_bytes`, so long paths can still be filled.
-- I chose the cap over overcommit 2 because of the 100 ms results, and 40 KB as the default.
 - Two limits stay documented: the unscheduled bytes of a burst cannot be held back, and our
   topology cannot show what a small cap costs when a granted sender is busy elsewhere.

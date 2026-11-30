@@ -1,34 +1,30 @@
 # 0005: Starvation guard for large messages
 
-- **Student leading the interaction:** Alireza
+- **Who:** Alireza
 - **Tool / model:** Claude
 - **Stage:** extension code, tests, debugging
+- **Related commit / PR:** #6
 
 ## Our part
 
-- After reliability, I chose the large-message tail as the next problem: with SRPT, one 825 KB
-  message took 10.9 s.
-- The guard was compared over several shares and three seeds before a default was kept.
-- Josiah had started his own starvation guard; we agreed to keep this one and he moved to faster
-  loss recovery.
-- The review I asked for found two of the problems below (the mislabeled table and the guard
-  priority).
+- **Fix starvation next.** After the reliability fix, large messages finished instead of failing,
+  but late: the slowest 825 KB message took about 11 s, worse than TCP.
+- **Keep SRPT and add a small guard, as the kernel module does.** SRPT is what keeps small
+  messages fast, so replacing it would undo Homa's main benefit. Giving a small share of grants
+  to the oldest waiting message bounds the worst case and leaves SRPT in charge of everything
+  else.
+- **Compare several shares over three seeds before picking one.** One seed had an extreme case,
+  and a choice based on it alone could mislead. We kept 10%: it removes most of that case for a
+  small cost to the median large message (484 to 509 ms).
 
-## Student contribution
+## Prompts
 
-I reviewed and understood the starvation-guard implementation, its interaction with SRPT,
-and the purpose of reserving service for older messages. I evaluated the comparisons of
-grant shares, the effects on large-message latency, and the remaining trade-offs. Claude
-assisted with the proposed mechanism, code, tests, and analysis; my contribution included
-understanding and evaluating those outputs and the revisions described below.
-
-## Prompt summary
-
-Requested help addressing starvation of large messages under shortest-remaining-first
-scheduling. AI produced a proposed guard, implementation, tests, and comparisons of grant
-shares. The interaction also involved correcting test assumptions, a mislabeled percentile,
-and grant-priority handling. The evaluation recorded both progress for large messages and
-the remaining latency trade-offs, rather than assuming the extension improved every metric.
+1. Fix the starvation of large messages under SRPT. Following the kernel module, give a small
+   share of granted bytes (start with 10%, configurable, 0 turns it off) to the oldest message
+   SRPT is not currently serving. Keep the same in-flight limit as SRPT's own grants, and add
+   tests that fail when the guard is off.
+2. Compare shares of 0, 5, 10, 20 and 30% with three seeds, and show the effect on large- and
+   small-message latency before we pick the default.
 
 ## What the AI produced
 
@@ -48,7 +44,7 @@ the remaining latency trade-offs, rather than assuming the extension improved ev
    baseline test rerun against homa_lite caught it.
 2. **The first two starvation tests measured at the wrong moment.**
 3. **The results table labelled the maximum as "P99"** (10.9 s instead of the real 9.8 s), from a
-   quick script with a different percentile method. Found by the review I asked for.
+   quick script with a different percentile method. Found in a review of the whole project.
 4. **A guard grant's priority was not remembered**, so a later RESEND used the wrong priority.
    Also found by that review.
 5. **The guard does not close the gap to TCP.** The largest messages still finish later than
@@ -61,5 +57,3 @@ the remaining latency trade-offs, rather than assuming the extension improved ev
 - The tests define starvation as "SRPT is not serving the message".
 - The table was rebuilt from `analyze.py`'s own numbers, with the maximum as its own column.
 - The guard now stores the priority it granted at.
-- We kept 10% as the default: it removes most of the extreme case in seed 1 for a small cost to
-  the median (484 to 509 ms).

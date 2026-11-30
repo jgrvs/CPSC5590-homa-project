@@ -30,8 +30,8 @@ reviewed the material for technical accuracy, checked claims against the impleme
 experimental results, and revised it where needed.
 
 The baseline includes documented initial corrections and was then frozen as `baseline-v1`.
-See [AI assistance and student contributions](docs/ai-use.md) for the scope of assistance and
-recorded decisions, and [the interaction record](docs/ai-log/README.md) for supporting examples.
+See [the AI interaction record](docs/ai-log/README.md) for the prompts, what the AI produced,
+where it failed, and the decisions we made.
 
 ## Layout
 
@@ -42,7 +42,6 @@ recorded decisions, and [the interaction record](docs/ai-log/README.md) for supp
 | `experiments/` | Mininet topology, switch priority queues, workload, Homa and TCP measurement apps, runner, analysis. |
 | `tests/` | Unit tests (pytest). No Mininet or root needed; they also run on Windows. |
 | `docs/design.md` | Protocol and harness specification. |
-| `docs/ai-use.md` | Scope of AI assistance, recorded student decisions, and contribution terminology. |
 | `docs/ai-log/` | AI interaction record (a required deliverable). |
 | `docs/figures/` | Figures used in the report. |
 | `docs/final-comparison/` | Experiment-derived tables (median and range over seeds) and one row per run, generated with AI-assisted analysis tools. |

@@ -1,35 +1,36 @@
 # 0004: Reliability for homa_lite: PING / UNKNOWN
 
-- **Student leading the interaction:** Alireza
+- **Who:** Alireza
 - **Tool / model:** Claude
-- **Stage:** architecture, debugging, tests
+- **Stage:** architecture, extension code, debugging, tests
+- **Related commit / PR:** #6
 
 ## Our part
 
-- Before any fix, I had the baseline run against TCP and then under loss, to see where it fails.
-  The loss runs showed 17 sender failures at 1% loss, and I chose reliability as the first thing
-  to improve.
-- I asked for a plan before any code, then reviewed the results of each run.
-- When Josiah's design required improvements to subclass the frozen baseline, we moved the work
-  onto that structure.
-- I later asked for a review of the whole project "like a critic instructor". That review found
-  the stale-UNKNOWN problem below.
+- **Test under loss before changing anything.** The baseline was built without PING / UNKNOWN,
+  so loss was where it was most likely to break. At 1% loss senders reported 17 failures:
+  10 messages had been delivered but their DONE was lost, 6 one-packet messages never arrived,
+  and 1 large message was never granted for 5 s.
+- **Fix reliability first.** These were the only results where messages were lost or reported
+  wrongly. Latency comparisons mean little while messages can disappear.
+- **Use PING / UNKNOWN, as in real Homa.** Only the sender can notice a lost DONE or a
+  message whose every packet was lost: the receiver cannot ask for a message it never saw. So
+  the sender has to ask, and the receiver has to remember finished messages long enough to
+  answer without delivering them twice.
+- **Move the work onto Josiah's subclass structure.** The baseline has to stay frozen for the
+  comparison, and `homa_lite` should hold only the changes, so each one can be read and explained
+  on its own.
+- **Accept a higher small-message P99 under loss.** A lost one-packet message now arrives after
+  one PING interval instead of never. Delivering it late is better than losing it, and the
+  baseline's lower P99 only looked better because lost messages were left out (entry 0008).
 
-## Student contribution
+## Prompts
 
-I used Claude as a development assistant and reviewed its proposed code, explanations,
-tests, and experimental results. I understood the PING/UNKNOWN recovery mechanism and the
-difference between an undelivered message and a delivered message whose DONE notification
-was lost. I evaluated the recovery results, timing costs, and stale-UNKNOWN correction, and
-requested further checks of the implementation.
-
-## Prompt summary
-
-Requested a plan for improving baseline reliability and then asked AI to implement the
-extension. The investigation concerned sender-reported failures caused by lost completion
-notifications, fully lost messages, and messages waiting for grants. AI assisted with
-PING/UNKNOWN handling, tests, and subsequent revisions. The record below describes failed
-approaches, the stale-UNKNOWN issue, and delivery measurements against the baseline.
+1. Run the loss experiment too, so we can see how the baseline handles packet loss.
+2. Prepare a plan for improving reliability based on the failures we observed.
+3. Implement the proposed reliability fix: add PING and UNKNOWN as in real Homa, so a sender asks
+   about a message it has not heard about, and keep finished messages long enough that a late
+   PING cannot cause a second delivery.
 
 ## What the AI produced
 
@@ -57,9 +58,10 @@ approaches, the stale-UNKNOWN issue, and delivery measurements against the basel
 4. **The check that the tests catch the bug hung**, because it disabled PING by setting
    `ping_interval` to 10^9 s and the fake clock then advanced by that much. It was replaced by
    patching the receiver.
-5. **A stale UNKNOWN caused wasted resends.** Found by the review I asked for. A PING can overtake
-   the message's own queued data, so the receiver answers UNKNOWN for a message still on its way,
-   and the first version restarted it from byte 0: 51 data packets for a 43-packet message.
+5. **A stale UNKNOWN caused wasted resends.** Found in a review of the whole project. A PING can
+   overtake the message's own queued data, so the receiver answers UNKNOWN for a message still on
+   its way, and the first version restarted it from byte 0: 51 data packets for a 43-packet
+   message.
 
 ## What we changed
 
@@ -68,6 +70,3 @@ approaches, the stale-UNKNOWN issue, and delivery measurements against the basel
   the overtaking case.
 - Finished messages are remembered for 6 s, longer than a sender keeps pinging, so a late PING
   cannot cause a second delivery.
-- The higher small-message P99 under loss (311 ms at 3%) is explained in `docs/design.md`: a lost
-  one-packet message now arrives after one PING interval instead of being left out of the
-  statistics. This later led to counting lost messages in P99 (entry 0008).

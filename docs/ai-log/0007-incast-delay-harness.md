@@ -1,34 +1,29 @@
-# 0007: Incast and delay experiments, review and harness fixes
+# 0007: Incast experiments, review and measurement fixes
 
-- **Date:** 2026-11-24
-- **Student leading the interaction:** Alireza
+- **Who:** Alireza
 - **Tool / model:** Claude
-- **Stage:** debugging, docs
+- **Stage:** experiments, debugging, docs
+- **Related commit / PR:** #6
 
 ## Our part
 
-- I asked for incast and delay experiments to test the system under realistic conditions from our
-  proposal.
-- I then asked for a review of the whole project "like a critic instructor", checked against the
-  proposal. It found real problems (below and in entries 0004 to 0006).
-- Before committing, I asked three things: that nothing in the repo claims AI authorship, that
-  everything committed is correct, and that none of Josiah's work was changed.
+- **Run incast experiments.** Incast is one of the conditions in our proposal and the case Homa
+  is designed for: several senders sending to one receiver at once.
+- **Review the whole project against the proposal before the final runs.** The final comparison
+  would be our main result, so anything wrong or missing had to be found first.
+- **Fix the measurement before the final runs.** Drop counts were inflated two to three times,
+  and runs did not record which code produced them, so the final numbers had to be correct and
+  traceable to a commit.
+- **Leave the incast drops for a proper investigation.** They were all at the lowest priority,
+  and the explanation written at the time did not add up. That became my improvement
+  (entry 0009).
 
-## Student contribution
+## Prompts
 
-I requested the incast and delay investigations and reviewed the experiment configurations,
-measurement tools, explanations, and results. I understood how synchronized arrivals,
-queueing, retransmissions, and path delay affected the observed behavior. I evaluated the
-harness corrections, including drop accounting and code-version recording, and requested
-additional checks before relying on the comparisons.
-
-## Prompt summary
-
-Requested incast and delay experiments to investigate how the baseline and extensions behaved
-under realistic network conditions. AI assisted with experiment execution, burst-completion
-measurement, and analysis. The investigation exposed limitations in grant sizing and incast
-behavior, as well as incorrect drop accounting and incomplete code-version recording in the
-harness. Those measurement issues were corrected before drawing further conclusions.
+1. Run the incast experiments, to test the system when several senders send to the receiver at
+   once.
+2. Fix the measurement problems before we run the final experiments: count each switch drop
+   once, and record the code version in every run.
 
 ## What the AI produced
 
@@ -55,4 +50,3 @@ harness. Those measurement issues were corrected before drawing further conclusi
 
 - Drops are now counted only where packets are actually dropped.
 - Each run records its commit, marked "-dirty" when the code is not committed.
-- I took the incast drops as my own improvement (entry 0009).
