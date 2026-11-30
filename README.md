@@ -41,10 +41,11 @@ where it failed, and the decisions we made.
 | `src/homa_lite/` | The improved protocol: our fixes and extensions on top of the baseline. |
 | `experiments/` | Mininet topology, switch priority queues, workload, Homa and TCP measurement apps, runner, analysis. |
 | `tests/` | Unit tests (pytest). No Mininet or root needed; they also run on Windows. |
-| `docs/design.md` | Protocol and harness specification. |
-| `docs/ai-log/` | AI interaction record (a required deliverable). |
-| `docs/figures/` | Figures used in the report. |
+| `docs/design.md` | Protocol and harness specification, the `homa_lite` changes, and the results. |
+| `docs/ai-log/` | AI interaction record. |
+| `docs/figures/` | Result figures. |
 | `docs/final-comparison/` | Experiment-derived tables (median and range over seeds) and one row per run, generated with AI-assisted analysis tools. |
+| `docs/fast-resend/`, `docs/computed-cutoffs/`, `docs/incoming-budget/` | Result tables and per-run data for individual changes. |
 | `results/` | Experiment output. Git-ignored; regenerate with `experiments/run_experiment.py`. |
 
 ## Setup
@@ -204,8 +205,13 @@ incoming bytes (granted but not yet received) over the run. The incoming-budget 
 All four transports (TCP stream, TCP per message, the baseline, `homa_lite`) in six conditions
 (no loss, 1% and 3% loss, 8-sender incast, 100 ms RTT, 100 ms RTT with 1% loss), three seeds each:
 72 runs. The `homa_lite` runs are from `abab5b8`, with fast loss recovery and the 40 KB incoming
-budget; the TCP and baseline runs are from `4b559dc`, and nothing they use has changed since. To reproduce (about 45 minutes;
-finished runs are skipped, and a second batch on the same directory is refused):
+budget; the TCP and baseline runs are from `4b559dc`. The shared harness changed between
+the two commits, but not in a way that affects the TCP and baseline results (see
+[docs/design.md](docs/design.md#final-comparison)). Both commits are
+[tagged](docs/README.md#result-tags).
+
+To reproduce (about 45 minutes; finished runs are skipped, and a second batch on the same
+directory is refused):
 
 ```bash
 bash experiments/run_final.sh results/final
@@ -275,3 +281,8 @@ container with no OVS kernel module and no controller.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the branch workflow, how the baseline and improved
 code are kept apart, and how to log AI interactions.
+
+## License
+
+[MIT](LICENSE). Parts of the grant scheduling and priority rules are adapted from Homa; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for its license.

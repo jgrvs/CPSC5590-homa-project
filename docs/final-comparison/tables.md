@@ -1,5 +1,8 @@
 Runs: 72; code version(s): 4b559dc, abab5b8  (WARNING: runs are not all from one clean commit)
 
+The two versions are expected; [design.md](../design.md#final-comparison) explains why the
+TCP and baseline runs were kept.
+
 Median over seeds, with the range (min–max) in parentheses. P99 counts lost messages as
 timeouts ("lost" when the percentile falls on one). Small ≤ 1.4 KB, medium 15–100 KB,
 large > 100 KB.
